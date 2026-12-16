@@ -186,9 +186,15 @@ function extractVenueFromNodes(nodes: Record<string, any>): string {
  */
 export async function GET(request: NextRequest, { params }: Params) {
   const { slug } = params;
+  let dbUnavailableError: Error | null = null;
   try {
     // 1. Kiểm tra trong Supabase DB
-    const dbCard = await getCardByIdOrSlugFromDb(slug);
+    let dbCard: WeddingCard | null = null;
+    try {
+      dbCard = await getCardByIdOrSlugFromDb(slug);
+    } catch (dbErr) {
+      dbUnavailableError = dbErr instanceof Error ? dbErr : new Error("Không thể tải thiệp từ cơ sở dữ liệu");
+    }
     if (dbCard) {
       // Bảo vệ thiệp draft: Chỉ chủ sở hữu hoặc Quản trị viên mới được xem bản nháp
       if (dbCard.status === "draft") {
@@ -217,8 +223,13 @@ export async function GET(request: NextRequest, { params }: Params) {
 
     // 1.1 Kiểm tra Branded Slug: [Tên người dùng] + [Tên web (zenlove)] + [Mã mẫu] + [Khác]
     const brandedInfo = parseBrandedSlug(slug);
-    if (brandedInfo.isBranded || brandedInfo.templateOrder || brandedInfo.templateCode) {
-      const allDbCards = await getCardsFromDb();
+    if (!dbUnavailableError && (brandedInfo.isBranded || brandedInfo.templateOrder || brandedInfo.templateCode)) {
+      let allDbCards: WeddingCard[] = [];
+      try {
+        allDbCards = await getCardsFromDb();
+      } catch (dbErr) {
+        dbUnavailableError = dbErr instanceof Error ? dbErr : new Error("Không thể tải thiệp từ cơ sở dữ liệu");
+      }
       const matched = allDbCards.find((c) => {
         if (c.slug === slug || c.id === slug) return true;
         if (brandedInfo.userPart && c.slug && c.slug.includes(brandedInfo.userPart)) return true;
@@ -567,7 +578,15 @@ export async function GET(request: NextRequest, { params }: Params) {
       });
     }
 
-    // 5. Thử clone động từ ZenLove nếu slug là một thiệp công khai bất kỳ
+    // 5. Nếu DB đang gián đoạn và không phải mẫu công khai có sẵn -> trả 503 thay vì đoán/404
+    if (dbUnavailableError) {
+      return NextResponse.json(
+        { success: false, message: dbUnavailableError.message || "Không thể tải thiệp từ cơ sở dữ liệu" },
+        { status: 503 }
+      );
+    }
+
+    // 5b. Thử clone động từ ZenLove nếu slug là một thiệp công khai bất kỳ
     const onDemandCard = await getOrCloneCustomerCard(slug);
     if (onDemandCard && onDemandCard.parsedNodes) {
       let parsedNodes = onDemandCard.parsedNodes;

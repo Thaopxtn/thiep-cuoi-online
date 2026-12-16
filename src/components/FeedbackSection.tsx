@@ -7,6 +7,7 @@ import Section from "@/components/ui/Section";
 import SectionHeading from "@/components/ui/SectionHeading";
 import AnimateOnScroll from "@/components/ui/AnimateOnScroll";
 import ArcCarousel from "./ArcCarousel";
+import { FALLBACK_WEDDING_IMG, handleImageFallback } from "@/lib/imageUtils";
 
 interface FeedbackCard {
   id: string | number;
@@ -96,8 +97,7 @@ const FEEDBACK_CARDS: FeedbackCard[] = [
   {
     id: 12,
     title: "Thiệp cưới Xuân Huy & Hải Yến",
-    image:
-      "https://cdn-resource.zenlove.me/uploads/05099b1e-4c65-47ee-96ae-019b3b3da51b/V0FHTzE0ODFfMTc5MDgyMzgzOTQ3M19uOGE2eHkweDM5.jpg?crop=81,425,997,748&format=webp&quality=80",
+    image: FALLBACK_WEDDING_IMG,
     slug: "JECX746K1K8C",
   },
   {
@@ -203,6 +203,7 @@ export default function FeedbackSection() {
                     loading="lazy"
                     decoding="async"
                     draggable={false}
+                    onError={(e) => handleImageFallback(e, FALLBACK_WEDDING_IMG, false)}
                     className="h-auto w-full align-top [transform:translate3d(0,0,0)] transition-transform duration-300 ease-out group-hover/arc-card:scale-105"
                   />
                   <span className="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-black/80 to-transparent">

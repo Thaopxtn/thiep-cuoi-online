@@ -6,6 +6,7 @@ import { Sparkles } from "lucide-react";
 import { fitEditorViewport } from "@/lib/editorViewport";
 import EditorHeader from "@/components/editor/EditorHeader";
 import EditorLeftRail, { EditorToolTab } from "@/components/editor/EditorLeftRail";
+import Dialog from "@/components/ui/Dialog";
 import EditorLeftDrawer from "@/components/editor/EditorLeftDrawer";
 import EditorCanvas from "@/components/editor/EditorCanvas";
 import EditorRightInspector, { SelectedElementData } from "@/components/editor/EditorRightInspector";
@@ -2738,53 +2739,55 @@ export default function DesignTemplatePage() {
       )}
 
       {/* 8. AUTH GUARD OVERLAY FOR STUDIO CANVAS */}
-      {isClientMounted && !isAuthenticated && !hasDismissedAuthGuard && (
-        <div className="fixed inset-0 z-[99999] bg-black/80 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in select-none">
-          <div className="w-full max-w-md bg-white rounded-3xl p-6 sm:p-8 text-center shadow-2xl border border-gray-100 animate-scale-up">
-            <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-rose-100 to-rose-50 text-zen-primary flex items-center justify-center mx-auto mb-4 text-3xl shadow-inner font-bold">
-              💌
-            </div>
-            <h2 className="text-xl sm:text-2xl font-heading font-bold text-gray-900 mb-2">
-              Đăng nhập để vào Studio
-            </h2>
-            <p className="text-xs sm:text-sm text-gray-600 mb-6 leading-relaxed">
-              Để bản thiết kế thiệp cưới của bạn được lưu an toàn vào tài khoản cá nhân, bảo toàn dữ liệu chỉnh sửa và xuất bản trực tuyến, vui lòng đăng nhập trước khi tiếp tục.
-            </p>
+      <Dialog
+        isOpen={isClientMounted && !isAuthenticated && !hasDismissedAuthGuard}
+        onClose={() => setHasDismissedAuthGuard(true)}
+        label="Đăng nhập để vào Studio"
+      >
+        <div className="w-full max-w-md bg-white rounded-3xl p-6 sm:p-8 text-center shadow-2xl border border-gray-100 select-none">
+          <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-rose-100 to-rose-50 text-zen-primary flex items-center justify-center mx-auto mb-4 text-3xl shadow-inner font-bold">
+            💌
+          </div>
+          <h2 className="text-xl sm:text-2xl font-heading font-bold text-gray-900 mb-2">
+            Đăng nhập để vào Studio
+          </h2>
+          <p className="text-xs sm:text-sm text-gray-600 mb-6 leading-relaxed">
+            Để bản thiết kế thiệp cưới của bạn được lưu an toàn vào tài khoản cá nhân, bảo toàn dữ liệu chỉnh sửa và xuất bản trực tuyến, vui lòng đăng nhập trước khi tiếp tục.
+          </p>
 
-            <div className="space-y-3">
-              <button
-                type="button"
-                onClick={() =>
-                  openLoginModal("Vui lòng đăng nhập để bắt đầu thiết kế thiệp cưới", {
-                    type: "clone_template",
-                    templateId,
-                  })
-                }
-                className="w-full py-3.5 px-6 rounded-full bg-zen-primary hover:bg-[#d93849] text-white font-bold text-sm shadow-lg shadow-zen-primary/30 transition-all hover:scale-[1.02] active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <Sparkles className="w-4 h-4 text-amber-300" />
-                <span>Đăng nhập hoặc Đăng ký ngay</span>
-              </button>
+          <div className="space-y-3">
+            <button
+              type="button"
+              onClick={() =>
+                openLoginModal("Vui lòng đăng nhập để bắt đầu thiết kế thiệp cưới", {
+                  type: "clone_template",
+                  templateId,
+                })
+              }
+              className="w-full min-h-11 py-3.5 px-6 rounded-full bg-zen-primary hover:bg-zen-primary-hover text-white font-bold text-sm shadow-lg shadow-zen-primary/30 transition-all hover:scale-[1.02] active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Sparkles className="w-4 h-4 text-amber-300" />
+              <span>Đăng nhập hoặc Đăng ký ngay</span>
+            </button>
 
-              <button
-                type="button"
-                onClick={() => setHasDismissedAuthGuard(true)}
-                className="w-full py-3 px-6 rounded-full bg-rose-50 hover:bg-rose-100 text-zen-primary font-bold text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5"
-              >
-                <span>✨ Trải nghiệm thiết kế thử ngay</span>
-              </button>
+            <button
+              type="button"
+              onClick={() => setHasDismissedAuthGuard(true)}
+              className="w-full min-h-11 py-3 px-6 rounded-full bg-rose-50 hover:bg-rose-100 text-zen-primary font-bold text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+            >
+              <span>✨ Trải nghiệm thiết kế thử ngay</span>
+            </button>
 
-              <button
-                type="button"
-                onClick={() => router.push("/templates")}
-                className="w-full py-2.5 px-6 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold text-xs transition-colors cursor-pointer"
-              >
-                Quay lại kho mẫu thiệp
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => router.push("/templates")}
+              className="w-full min-h-11 py-2.5 px-6 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold text-xs transition-colors cursor-pointer"
+            >
+              Quay lại kho mẫu thiệp
+            </button>
           </div>
         </div>
-      )}
+      </Dialog>
     </div>
   );
 }

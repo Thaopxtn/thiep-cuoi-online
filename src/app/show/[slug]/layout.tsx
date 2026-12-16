@@ -17,8 +17,13 @@ export async function generateMetadata({
     "https://images.unsplash.com/photo-1519741497674-611481863552?q=80&w=1200&auto=format&fit=crop";
 
   try {
-    // 1. Thử lấy từ database
-    const dbCard = await getCardByIdOrSlugFromDb(slug);
+    // 1. Thử lấy từ database (nếu lỗi kết nối vẫn cho phép dùng metadata mẫu mặc định công khai)
+    let dbCard = null;
+    try {
+      dbCard = await getCardByIdOrSlugFromDb(slug);
+    } catch {
+      dbCard = null;
+    }
     if (dbCard) {
       const gName = dbCard.groom?.name || "Chú Rể";
       const bName = dbCard.bride?.name || "Cô Dâu";
@@ -95,8 +100,14 @@ export default async function ShowSlugLayout({
   let eventSchema: Record<string, any> | null = null;
 
   try {
+    let dbCard = null;
+    try {
+      dbCard = await getCardByIdOrSlugFromDb(slug);
+    } catch {
+      dbCard = null;
+    }
     const card =
-      (await getCardByIdOrSlugFromDb(slug)) ||
+      dbCard ||
       INITIAL_CARDS.find((c) => c.slug === slug || c.id === slug);
 
     if (card) {

@@ -2,13 +2,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import type { WeddingCard } from "@/data/initialCards";
 
-const db = vi.hoisted(() => ({ rows: new Map<string, WeddingCard>(), upsert: vi.fn(), content: vi.fn(), remove: vi.fn() }));
+const db = vi.hoisted(() => ({ rows: new Map<string, WeddingCard>(), upsert: vi.fn(), content: vi.fn(), remove: vi.fn(), failReads: false }));
 vi.mock("@/lib/serverDb", () => ({
   getCardByIdOrSlugFromDb: async (id: string) => {
+    if (db.failReads) throw new Error("DB hibernating");
     const found = [...db.rows.values()].find((card) => card.id === id || card.slug === id);
     return found ? structuredClone(found) : null;
   },
-  getCardsFromDb: async (userId?: string) => structuredClone([...db.rows.values()].filter((card) => !userId || card.userId === userId)),
+  getCardsFromDb: async (userId?: string) => {
+    if (db.failReads) throw new Error("DB hibernating");
+    return structuredClone([...db.rows.values()].filter((card) => !userId || card.userId === userId));
+  },
   upsertCardToDb: db.upsert,
   saveCardContentToDb: db.content,
   deleteCardFromDb: db.remove,
@@ -42,6 +46,7 @@ describe("Isolated card route lifecycle", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     db.rows.clear();
+    db.failReads = false;
     db.upsert.mockImplementation(async (card: WeddingCard) => {
       const saved = structuredClone({ ...db.rows.get(card.id), ...card });
       db.rows.set(saved.id, saved);
@@ -96,5 +101,15 @@ describe("Isolated card route lifecycle", () => {
     expect(publicCard).not.toHaveProperty("userId");
     expect(publicCard.rsvps[0]).not.toHaveProperty("phone");
     expect(publicCard.rsvps[0]).not.toHaveProperty("note");
+  });
+
+  it("keeps built-in showcase cards available when DB is temporarily unavailable while returning 503 for user slugs", async () => {
+    db.failReads = true;
+    const showcase = await SHOW(request("GET"), { params: { slug: "hong-phong" } });
+    expect(showcase.status).toBe(200);
+    expect((await showcase.json()).source).toBe("initial_cards");
+
+    const userSlug = await SHOW(request("GET"), { params: { slug: "custom-user-wedding-card" } });
+    expect(userSlug.status).toBe(503);
   });
 });
