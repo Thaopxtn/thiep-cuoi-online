@@ -38,8 +38,15 @@ import { SelectedElementData } from "./EditorRightInspector";
 interface PhotoshopLayersPanelProps {
   nodes: Record<string, any>;
   selectedElement?: SelectedElementData | null;
+  selectedElements?: SelectedElementData[];
   onSelectElement: (element: { id: string; type: string; props: any }) => void;
-  onUpdateElementProps: (elementId: string, updatedProps: Record<string, any>) => void;
+  onToggleSelectElement?: (element: { id: string; type: string; props: any }) => void;
+  onUpdateElementProps: (
+    elementId: string,
+    updatedProps: Record<string, any>,
+    options?: { recordHistory?: boolean }
+  ) => void;
+  onBatchUpdateElementProps?: (updates: Array<{ id: string; props: Record<string, any> }>) => void;
   onDuplicateElement?: (elementId: string) => void;
   onDeleteElement?: (elementId: string) => void;
   onRepairDecorations?: () => void;
@@ -60,8 +67,11 @@ const BLEND_MODES = [
 export default function PhotoshopLayersPanel({
   nodes,
   selectedElement,
+  selectedElements = [],
   onSelectElement,
+  onToggleSelectElement,
   onUpdateElementProps,
+  onBatchUpdateElementProps,
   onDuplicateElement,
   onDeleteElement,
   onRepairDecorations,
@@ -125,13 +135,24 @@ export default function PhotoshopLayersPanel({
   const activeOpacity = Math.round((activeProps.opacity ?? 1) * 100);
   const activeBlendMode = activeProps.blendMode || "normal";
 
-  // Thao tác chọn Layer & cuộn mượt tới vị trí trên canvas
-  const handleSelectLayer = (item: TemplateElementItem) => {
-    onSelectElement({
+  const selectedIds = useMemo(() => {
+    const ids = new Set<string>(selectedElements.map((el) => el.id));
+    if (selectedElement?.id) ids.add(selectedElement.id);
+    return ids;
+  }, [selectedElement, selectedElements]);
+
+  // Thao tác chọn Layer (hỗ trợ Shift/Ctrl multi-select) & cuộn mượt tới vị trí trên canvas
+  const handleSelectLayer = (item: TemplateElementItem, e?: React.MouseEvent) => {
+    const payload = {
       id: item.id,
       type: item.type,
       props: item.props,
-    });
+    };
+    if (e && (e.shiftKey || e.ctrlKey || e.metaKey) && onToggleSelectElement) {
+      onToggleSelectElement(payload);
+    } else {
+      onSelectElement(payload);
+    }
     const domEl = document.getElementById(`canvas-node-${item.id}`);
     if (domEl) {
       domEl.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -189,24 +210,36 @@ export default function PhotoshopLayersPanel({
     onUpdateElementProps(item.id, { locked: !lockedNow });
   };
 
-  // Thao tác hàng loạt (Bulk actions)
+  // Thao tác hàng loạt (Bulk actions - gom thành 1 bước undo duy nhất)
   const handleLockAll = () => {
+    if (onBatchUpdateElementProps) {
+      onBatchUpdateElementProps(allList.map((item) => ({ id: item.id, props: { locked: true } })));
+      return;
+    }
     allList.forEach((item) => {
       onUpdateElementProps(item.id, { locked: true });
     });
   };
 
   const handleUnlockAll = () => {
+    if (onBatchUpdateElementProps) {
+      onBatchUpdateElementProps(allList.map((item) => ({ id: item.id, props: { locked: false } })));
+      return;
+    }
     allList.forEach((item) => {
       onUpdateElementProps(item.id, { locked: false });
     });
   };
 
   const handleShowAll = () => {
-    allList.forEach((item) => {
-      if (item.props.hidden) {
-        onUpdateElementProps(item.id, { hidden: false });
-      }
+    const hiddenItems = allList.filter((item) => item.props.hidden);
+    if (hiddenItems.length === 0) return;
+    if (onBatchUpdateElementProps) {
+      onBatchUpdateElementProps(hiddenItems.map((item) => ({ id: item.id, props: { hidden: false } })));
+      return;
+    }
+    hiddenItems.forEach((item) => {
+      onUpdateElementProps(item.id, { hidden: false });
     });
   };
 
@@ -388,7 +421,7 @@ export default function PhotoshopLayersPanel({
           </div>
         ) : (
           filteredList.map((item) => {
-            const isSelected = selectedElement?.id === item.id;
+            const isSelected = selectedIds.has(item.id);
             const isHidden = Boolean(item.props.hidden);
             const isLocked = isElementLocked(item.id, item.props);
             const isDecorative = isDecorativeNode(item.id, item.props);
@@ -396,7 +429,7 @@ export default function PhotoshopLayersPanel({
             return (
               <div
                 key={item.id}
-                onClick={() => handleSelectLayer(item)}
+                onClick={(e) => handleSelectLayer(item, e)}
                 className={`group p-2 rounded-xl border transition-all cursor-pointer text-xs flex items-center gap-2 ${
                   isHidden
                     ? "opacity-45 bg-gray-50/70 border-dashed border-gray-300"

@@ -105,7 +105,12 @@ export interface SelectedElementData {
 
 interface EditorRightInspectorProps {
   selectedElement: SelectedElementData | null;
-  onUpdateProps: (elementId: string, updatedProps: Record<string, any>) => void;
+  onUpdateProps: (
+    elementId: string,
+    updatedProps: Record<string, any>,
+    options?: { recordHistory?: boolean }
+  ) => void;
+  onCommitHistory?: () => void;
   onReplaceImage?: () => void;
   onRemoveBackground?: () => void;
   onOpenManualCutout?: () => void;
@@ -128,6 +133,7 @@ interface EditorRightInspectorProps {
 export default function EditorRightInspector({
   selectedElement,
   onUpdateProps,
+  onCommitHistory,
   onReplaceImage,
   onRemoveBackground,
   onOpenManualCutout,
@@ -554,8 +560,12 @@ export default function EditorRightInspector({
     return "#1c171a";
   };
 
-  const handlePropChange = (key: string, value: any) => {
-    onUpdateProps(id, { [key]: value });
+  const handlePropChange = (key: string, value: any, options?: { recordHistory?: boolean }) => {
+    onUpdateProps(id, { [key]: value }, options);
+  };
+
+  const commitSliderGesture = () => {
+    onCommitHistory?.();
   };
 
   const getFullImageUrl = (key: string) => {
@@ -902,9 +912,18 @@ export default function EditorRightInspector({
                             value={props.brightness ?? 100}
                             onChange={(e) => {
                               const b = parseInt(e.target.value);
-                              handlePropChange("brightness", b);
-                              handlePropChange("filterStyle", `brightness(${b / 100}) contrast(${(props.contrast ?? 100) / 100})`);
+                              onUpdateProps(
+                                id,
+                                {
+                                  brightness: b,
+                                  filterStyle: `brightness(${b / 100}) contrast(${(props.contrast ?? 100) / 100})`,
+                                },
+                                { recordHistory: false }
+                              );
                             }}
+                            onPointerUp={commitSliderGesture}
+                            onKeyUp={commitSliderGesture}
+                            onBlur={commitSliderGesture}
                             className="w-full accent-zen-primary"
                           />
                         </div>
@@ -956,8 +975,11 @@ export default function EditorRightInspector({
                       value={Array.isArray(props.borderRadius) ? props.borderRadius[0] : (props.borderRadius || 0)}
                       onChange={(e) => {
                         const val = parseInt(e.target.value);
-                        handlePropChange("borderRadius", [val, val, val, val]);
+                        handlePropChange("borderRadius", [val, val, val, val], { recordHistory: false });
                       }}
+                      onPointerUp={commitSliderGesture}
+                      onKeyUp={commitSliderGesture}
+                      onBlur={commitSliderGesture}
                       className="w-full accent-zen-primary"
                     />
                   </div>
@@ -1032,7 +1054,10 @@ export default function EditorRightInspector({
                     min="12"
                     max="80"
                     value={props.fontSize || 24}
-                    onChange={(e) => handlePropChange("fontSize", parseInt(e.target.value))}
+                    onChange={(e) => handlePropChange("fontSize", parseInt(e.target.value), { recordHistory: false })}
+                    onPointerUp={commitSliderGesture}
+                    onKeyUp={commitSliderGesture}
+                    onBlur={commitSliderGesture}
                     className="w-full accent-zen-primary"
                   />
                 </div>
@@ -1202,7 +1227,10 @@ export default function EditorRightInspector({
                     max="1"
                     step="0.05"
                     value={props.opacity ?? 1}
-                    onChange={(e) => handlePropChange("opacity", parseFloat(e.target.value))}
+                    onChange={(e) => handlePropChange("opacity", parseFloat(e.target.value), { recordHistory: false })}
+                    onPointerUp={commitSliderGesture}
+                    onKeyUp={commitSliderGesture}
+                    onBlur={commitSliderGesture}
                     className="w-full accent-zen-primary"
                   />
                 </div>
@@ -1222,8 +1250,11 @@ export default function EditorRightInspector({
                     value={Array.isArray(props.borderRadius) ? props.borderRadius[0] : (props.borderRadius || 0)}
                     onChange={(e) => {
                       const val = parseInt(e.target.value);
-                      handlePropChange("borderRadius", [val, val, val, val]);
+                      handlePropChange("borderRadius", [val, val, val, val], { recordHistory: false });
                     }}
+                    onPointerUp={commitSliderGesture}
+                    onKeyUp={commitSliderGesture}
+                    onBlur={commitSliderGesture}
                     className="w-full accent-zen-primary"
                   />
                 </div>
@@ -2627,8 +2658,11 @@ export default function EditorRightInspector({
                     value={Array.isArray(props.borderRadius) ? props.borderRadius[0] : (props.borderRadius || 24)}
                     onChange={(e) => {
                       const val = parseInt(e.target.value);
-                      handlePropChange("borderRadius", [val, val, val, val]);
+                      handlePropChange("borderRadius", [val, val, val, val], { recordHistory: false });
                     }}
+                    onPointerUp={commitSliderGesture}
+                    onKeyUp={commitSliderGesture}
+                    onBlur={commitSliderGesture}
                     className="w-full accent-zen-primary"
                   />
                 </div>
@@ -2983,13 +3017,20 @@ export default function EditorRightInspector({
                             const val = parseFloat(e.target.value);
                             const cur = props.transition || {};
                             if (selectedElement) {
-                              onUpdateProps(selectedElement.id, {
-                                transition: { ...cur, effectEnabled: true, effectDuration: val },
-                                _previewKey: Date.now(),
-                              });
+                              onUpdateProps(
+                                selectedElement.id,
+                                {
+                                  transition: { ...cur, effectEnabled: true, effectDuration: val },
+                                  _previewKey: Date.now(),
+                                },
+                                { recordHistory: false }
+                              );
                             }
                             setMiniPreviewKey(Date.now());
                           }}
+                          onPointerUp={commitSliderGesture}
+                          onKeyUp={commitSliderGesture}
+                          onBlur={commitSliderGesture}
                           className="w-full accent-[#e54153]"
                         />
                         <div className="grid grid-cols-4 gap-1">
@@ -3037,13 +3078,20 @@ export default function EditorRightInspector({
                             const val = parseFloat(e.target.value);
                             const cur = props.transition || {};
                             if (selectedElement) {
-                              onUpdateProps(selectedElement.id, {
-                                transition: { ...cur, effectEnabled: true, effectDelay: val },
-                                _previewKey: Date.now(),
-                              });
+                              onUpdateProps(
+                                selectedElement.id,
+                                {
+                                  transition: { ...cur, effectEnabled: true, effectDelay: val },
+                                  _previewKey: Date.now(),
+                                },
+                                { recordHistory: false }
+                              );
                             }
                             setMiniPreviewKey(Date.now());
                           }}
+                          onPointerUp={commitSliderGesture}
+                          onKeyUp={commitSliderGesture}
+                          onBlur={commitSliderGesture}
                           className="w-full accent-[#e54153]"
                         />
                         <div className="grid grid-cols-4 gap-1">
@@ -3332,11 +3380,18 @@ export default function EditorRightInspector({
                       step="0.2"
                       value={props.continuousAnimation.duration || 3}
                       onChange={(e) =>
-                        handlePropChange("continuousAnimation", {
-                          ...props.continuousAnimation,
-                          duration: parseFloat(e.target.value),
-                        })
+                        handlePropChange(
+                          "continuousAnimation",
+                          {
+                            ...props.continuousAnimation,
+                            duration: parseFloat(e.target.value),
+                          },
+                          { recordHistory: false }
+                        )
                       }
+                      onPointerUp={commitSliderGesture}
+                      onKeyUp={commitSliderGesture}
+                      onBlur={commitSliderGesture}
                       className="w-full accent-purple-600"
                     />
                   </div>

@@ -23,6 +23,8 @@ import {
   downloadIcsFile,
   CalendarEventDetails,
 } from "@/lib/calendarHelper";
+import Dialog from "@/components/ui/Dialog";
+import { compressImageToWebP } from "@/lib/imageCompression";
 
 /* =========================================================
    1. WEDDING CALENDAR CARD (LỊCH CƯỚI & ADD-TO-CALENDAR)
@@ -413,88 +415,204 @@ export interface GuestPhotoItem {
 interface GuestPhotoWallProps {
   slug: string;
   initialGuestName?: string;
+  canModerate?: boolean;
+  onDeletePhoto?: (photoId: string) => Promise<boolean>;
 }
 
-export function GuestPhotoWall({ slug, initialGuestName }: GuestPhotoWallProps) {
+const MAX_CLIENT_UPLOAD_BYTES = 4 * 1024 * 1024; // 4MB aligned with server & serverless limit
+
+export function GuestPhotoWall({
+  slug,
+  initialGuestName,
+  canModerate = false,
+  onDeletePhoto,
+}: GuestPhotoWallProps) {
   const [photos, setPhotos] = useState<GuestPhotoItem[]>([]);
+  const [isLoadingPhotos, setIsLoadingPhotos] = useState(true);
   const [isUploadOpen, setIsUploadOpen] = useState(false);
+  const [lightboxPhoto, setLightboxPhoto] = useState<GuestPhotoItem | null>(null);
   const [senderName, setSenderName] = useState(initialGuestName || "");
   const [caption, setCaption] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [filePreview, setFilePreview] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [likedIds, setLikedIds] = useState<Record<string, boolean>>({});
+  const [statusFeedback, setStatusFeedback] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const previewUrlRef = useRef<string | null>(null);
+
+  const showFeedback = (type: "success" | "error", text: string) => {
+    setStatusFeedback({ type, text });
+    setTimeout(() => setStatusFeedback(null), 4000);
+  };
+
+  const clearSelectedFile = () => {
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
+    setSelectedFile(null);
+    setFilePreview(null);
+    setUploadError(null);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (previewUrlRef.current) {
+        URL.revokeObjectURL(previewUrlRef.current);
+      }
+    };
+  }, []);
 
   // Load photos
   useEffect(() => {
+    let active = true;
     async function fetchPhotos() {
+      setIsLoadingPhotos(true);
       try {
-        const res = await fetch(`/api/show/${slug}/photos`);
-        if (res.ok) {
+        const res = await fetch(`/api/show/${encodeURIComponent(slug)}/photos`, {
+          cache: "no-store",
+        });
+        if (res.ok && active) {
           const data = await res.json();
           if (data.success && Array.isArray(data.photos)) {
             setPhotos(data.photos);
           }
         }
-      } catch {}
+      } catch {
+        // Ignore silent fetch error on initial render
+      } finally {
+        if (active) setIsLoadingPhotos(false);
+      }
     }
     fetchPhotos();
+    return () => {
+      active = false;
+    };
   }, [slug]);
 
   // Handle file select
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      const f = e.target.files[0];
-      setSelectedFile(f);
-      setFilePreview(URL.createObjectURL(f));
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setUploadError("Vui lòng chọn tệp hình ảnh hợp lệ (JPG, PNG, WebP).");
+      return;
     }
+    clearSelectedFile();
+    const objectUrl = URL.createObjectURL(file);
+    previewUrlRef.current = objectUrl;
+    setSelectedFile(file);
+    setFilePreview(objectUrl);
   };
 
-  // Handle submit photo
+  // Handle submit photo with client-side WebP compression
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedFile) return;
+    if (!selectedFile || isUploading) return;
+    setUploadError(null);
 
     try {
       setIsUploading(true);
+      let fileToUpload = selectedFile;
+      try {
+        const compressed = await compressImageToWebP(selectedFile, {
+          maxDimension: 1600,
+          quality: 0.82,
+        });
+        if (compressed.file.size > 0 && compressed.file.size <= selectedFile.size) {
+          fileToUpload = compressed.file;
+        }
+      } catch {
+        // Fallback to original file if canvas WebP conversion is unavailable
+      }
+
+      if (fileToUpload.size > MAX_CLIENT_UPLOAD_BYTES) {
+        setUploadError("Ảnh vẫn vượt quá 4MB sau khi tối ưu. Vui lòng chọn ảnh nhẹ hơn.");
+        return;
+      }
+
       const fd = new FormData();
-      fd.append("file", selectedFile);
+      fd.append("file", fileToUpload);
       fd.append("senderName", senderName.trim() || "Khách Quý");
       fd.append("caption", caption.trim());
 
-      const res = await fetch(`/api/show/${slug}/photos`, {
+      const res = await fetch(`/api/show/${encodeURIComponent(slug)}/photos`, {
         method: "POST",
         body: fd,
       });
 
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success && data.photo) {
-          setPhotos((prev) => [data.photo, ...prev]);
-          setIsUploadOpen(false);
-          setSelectedFile(null);
-          setFilePreview(null);
-          setCaption("");
-          setStatusMsg("🎉 Cảm ơn bạn! Bức ảnh kỷ niệm của bạn đã được lưu vào Album tiệc cưới!");
-          setTimeout(() => setStatusMsg(null), 4000);
-        }
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success && data.photo) {
+        setPhotos((prev) => [data.photo, ...prev]);
+        setIsUploadOpen(false);
+        clearSelectedFile();
+        setCaption("");
+        showFeedback("success", "Cảm ơn bạn! Bức ảnh kỷ niệm đã được lưu vào Album tiệc cưới.");
       } else {
-        setStatusMsg("Không thể tải ảnh lên. Vui lòng thử lại!");
-        setTimeout(() => setStatusMsg(null), 3000);
+        setUploadError(data.message || "Không thể tải ảnh lên. Vui lòng thử lại!");
       }
     } catch {
-      setStatusMsg("Lỗi kết nối khi tải ảnh lên.");
-      setTimeout(() => setStatusMsg(null), 3000);
+      setUploadError("Lỗi kết nối khi tải ảnh lên. Vui lòng thử lại sau.");
     } finally {
       setIsUploading(false);
     }
   };
 
+  const handleLikePhoto = async (photo: GuestPhotoItem) => {
+    if (likedIds[photo.id]) return;
+    setLikedIds((prev) => ({ ...prev, [photo.id]: true }));
+    setPhotos((prev) =>
+      prev.map((item) => (item.id === photo.id ? { ...item, likes: (item.likes || 0) + 1 } : item))
+    );
+    try {
+      const res = await fetch(`/api/show/${encodeURIComponent(slug)}/photos`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ photoId: photo.id }),
+      });
+      if (!res.ok) throw new Error("like failed");
+      const data = await res.json().catch(() => null);
+      if (data?.success && data.photo) {
+        setPhotos((prev) => prev.map((item) => (item.id === photo.id ? data.photo : item)));
+      }
+    } catch {
+      setLikedIds((prev) => ({ ...prev, [photo.id]: false }));
+      setPhotos((prev) =>
+        prev.map((item) =>
+          item.id === photo.id ? { ...item, likes: Math.max(0, (item.likes || 1) - 1) } : item
+        )
+      );
+    }
+  };
+
+  const handleDelete = async (photoId: string) => {
+    if (!onDeletePhoto) return;
+    const ok = await onDeletePhoto(photoId);
+    if (ok) {
+      setPhotos((prev) => prev.filter((item) => item.id !== photoId));
+      if (lightboxPhoto?.id === photoId) setLightboxPhoto(null);
+      showFeedback("success", "Đã gỡ ảnh khỏi album kỷ niệm.");
+    } else {
+      showFeedback("error", "Không thể gỡ ảnh. Vui lòng kiểm tra quyền chủ thiệp.");
+    }
+  };
+
   return (
     <div className="w-full my-8 px-4 sm:px-6">
-      {statusMsg && (
-        <div className="mb-4 p-3 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-2xl text-xs font-bold text-center animate-fade-in">
-          {statusMsg}
+      {statusFeedback && (
+        <div
+          role={statusFeedback.type === "error" ? "alert" : "status"}
+          className={`mb-4 p-3 rounded-2xl text-xs font-bold text-center border ${
+            statusFeedback.type === "error"
+              ? "bg-red-50 text-red-700 border-red-200"
+              : "bg-emerald-50 text-emerald-800 border-emerald-200"
+          }`}
+        >
+          {statusFeedback.text}
         </div>
       )}
 
@@ -505,15 +623,18 @@ export function GuestPhotoWall({ slug, initialGuestName }: GuestPhotoWallProps) 
             <Camera className="w-4 h-4 text-zen-primary" />
             <span>Khoảnh Khắc Tiệc Cưới Từ Khách Mời</span>
           </h3>
-          <p className="text-[11px] text-gray-500 mt-0.5">
+          <p className="text-[11px] text-gray-600 mt-0.5">
             Cùng chia sẻ những bức ảnh chụp ngẫu hứng tại sảnh cưới và bàn tiệc!
           </p>
         </div>
 
         <button
           type="button"
-          onClick={() => setIsUploadOpen(true)}
-          className="px-4 py-2 rounded-xl bg-zen-primary hover:bg-[#d93849] text-white text-xs font-bold shadow-md shadow-zen-primary/20 flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer shrink-0"
+          onClick={() => {
+            setUploadError(null);
+            setIsUploadOpen(true);
+          }}
+          className="min-h-11 px-4 py-2 rounded-xl bg-zen-primary hover:bg-zen-primary-hover text-white text-xs font-bold shadow-md shadow-zen-primary/20 flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer shrink-0"
         >
           <Upload className="w-3.5 h-3.5" />
           <span>Gửi ảnh kỷ niệm của bạn</span>
@@ -521,11 +642,15 @@ export function GuestPhotoWall({ slug, initialGuestName }: GuestPhotoWallProps) 
       </div>
 
       {/* Photos Masonry / Grid */}
-      {photos.length === 0 ? (
+      {isLoadingPhotos ? (
+        <div className="p-8 text-center bg-gray-50/60 rounded-2xl border border-gray-200 text-xs text-gray-500">
+          Đang tải album ảnh từ khách mời...
+        </div>
+      ) : photos.length === 0 ? (
         <div className="p-8 text-center bg-gray-50/60 rounded-2xl border border-dashed border-gray-200">
           <ImageIcon className="w-8 h-8 text-gray-300 mx-auto mb-2" />
           <p className="text-xs font-bold text-gray-600">Chưa có ảnh nào từ khách mời</p>
-          <p className="text-[11px] text-gray-400 mt-0.5">
+          <p className="text-[11px] text-gray-500 mt-0.5">
             Hãy là người đầu tiên chia sẻ khoảnh khắc vui vẻ trong tiệc cưới cùng cô dâu chú rể!
           </p>
         </div>
@@ -536,138 +661,218 @@ export function GuestPhotoWall({ slug, initialGuestName }: GuestPhotoWallProps) 
               key={item.id}
               className="bg-white rounded-2xl overflow-hidden border border-gray-100 shadow-sm hover:shadow-md transition-shadow group flex flex-col"
             >
-              <div className="aspect-square w-full bg-gray-100 overflow-hidden relative">
+              <button
+                type="button"
+                onClick={() => setLightboxPhoto(item)}
+                className="aspect-square w-full bg-gray-100 overflow-hidden relative cursor-pointer text-left"
+                aria-label={`Xem ảnh của ${item.senderName}`}
+              >
                 <img
                   src={item.url}
-                  alt={item.caption || "Ảnh khách mời"}
+                  alt={item.caption || `Ảnh khách mời ${item.senderName}`}
                   className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                   loading="lazy"
                 />
-              </div>
+              </button>
               <div className="p-2.5 flex flex-col justify-between flex-1">
                 <div>
                   <span className="text-[11px] font-bold text-gray-800 block truncate">
                     {item.senderName}
                   </span>
                   {item.caption && (
-                    <p className="text-[10px] text-gray-500 line-clamp-2 mt-0.5 italic">
+                    <p className="text-[10px] text-gray-600 line-clamp-2 mt-0.5 italic">
                       "{item.caption}"
                     </p>
                   )}
                 </div>
-                <span className="text-[9px] text-gray-400 mt-1 block">
-                  {new Date(item.createdAt).toLocaleTimeString("vi-VN", {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  })}
-                </span>
+                <div className="flex items-center justify-between gap-1 mt-1.5">
+                  <span className="text-[10px] text-gray-500">
+                    {new Date(item.createdAt).toLocaleTimeString("vi-VN", {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => handleLikePhoto(item)}
+                      aria-pressed={Boolean(likedIds[item.id])}
+                      aria-label={`Thả tim ảnh của ${item.senderName}`}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border transition-colors cursor-pointer ${
+                        likedIds[item.id]
+                          ? "bg-rose-50 text-zen-primary border-rose-200"
+                          : "bg-gray-50 text-gray-600 border-gray-200 hover:bg-rose-50 hover:text-zen-primary"
+                      }`}
+                    >
+                      <Heart className={`w-3 h-3 ${likedIds[item.id] ? "fill-current" : ""}`} />
+                      <span>{item.likes || 0}</span>
+                    </button>
+                    {canModerate && onDeletePhoto && (
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(item.id)}
+                        className="px-2 py-0.5 rounded-full text-[10px] font-semibold text-red-600 bg-red-50 hover:bg-red-100 border border-red-200 cursor-pointer"
+                        aria-label={`Gỡ ảnh của ${item.senderName}`}
+                      >
+                        Xóa
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
             </div>
           ))}
         </div>
       )}
 
-      {/* Upload Modal */}
-      {isUploadOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white w-full max-w-sm rounded-3xl p-5 shadow-2xl border border-gray-100 animate-scale-up space-y-4">
-            <div className="flex items-center justify-between border-b pb-3 border-gray-100">
-              <h4 className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
-                <Camera className="w-4 h-4 text-zen-primary" />
-                <span>Gửi Ảnh Kỷ Niệm Tiệc Cưới</span>
-              </h4>
+      {/* Accessible Upload Dialog */}
+      <Dialog
+        isOpen={isUploadOpen}
+        onClose={() => setIsUploadOpen(false)}
+        label="Gửi ảnh kỷ niệm tiệc cưới"
+      >
+        <div className="bg-white w-full max-w-sm rounded-3xl p-5 shadow-2xl border border-gray-100 space-y-4">
+          <div className="flex items-center justify-between border-b pb-3 border-gray-100">
+            <h4 className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
+              <Camera className="w-4 h-4 text-zen-primary" />
+              <span>Gửi Ảnh Kỷ Niệm Tiệc Cưới</span>
+            </h4>
+            <button
+              type="button"
+              onClick={() => setIsUploadOpen(false)}
+              className="min-h-11 min-w-11 flex items-center justify-center rounded-full text-gray-500 hover:text-gray-800 hover:bg-gray-100 cursor-pointer"
+              aria-label="Đóng hộp thoại gửi ảnh"
+            >
+              <CloseIcon className="w-4 h-4" />
+            </button>
+          </div>
+
+          <form onSubmit={handleSubmit} className="space-y-3">
+            <div>
+              <label className="text-[11px] font-bold text-gray-700 block mb-1">
+                Chọn ảnh chụp của bạn:
+              </label>
+              {filePreview ? (
+                <div className="relative aspect-video rounded-2xl overflow-hidden border border-gray-200 bg-gray-50">
+                  <img src={filePreview} alt="Xem trước ảnh tải lên" className="w-full h-full object-contain" />
+                  <button
+                    type="button"
+                    onClick={clearSelectedFile}
+                    className="absolute top-2 right-2 min-h-9 min-w-9 flex items-center justify-center rounded-full bg-black/70 text-white hover:bg-black cursor-pointer"
+                    aria-label="Chọn lại ảnh khác"
+                  >
+                    <CloseIcon className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <label className="flex flex-col items-center justify-center p-6 border-2 border-dashed border-gray-300 hover:border-zen-primary rounded-2xl cursor-pointer bg-gray-50/50 hover:bg-rose-50/30 transition-colors">
+                  <Camera className="w-8 h-8 text-gray-400 mb-1" />
+                  <span className="text-xs font-bold text-gray-700">Chụp hoặc chọn ảnh từ máy</span>
+                  <span className="text-[10px] text-gray-500 mt-0.5">
+                    Hỗ trợ JPG, PNG, WebP (tự động nén WebP dưới 4MB)
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={handleFileChange}
+                    className="hidden"
+                  />
+                </label>
+              )}
+            </div>
+
+            <div>
+              <label htmlFor="guest-photo-sender" className="text-[11px] font-bold text-gray-700 block mb-1">
+                Tên của bạn / Bàn tiệc:
+              </label>
+              <input
+                id="guest-photo-sender"
+                type="text"
+                required
+                maxLength={80}
+                placeholder="Vd: Bạn Mai (Bàn 5)..."
+                value={senderName}
+                onChange={(e) => setSenderName(e.target.value)}
+                className="w-full min-h-11 px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-zen-primary"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="guest-photo-caption" className="text-[11px] font-bold text-gray-700 block mb-1">
+                Lời nhắn gửi đôi uyên ương:
+              </label>
+              <input
+                id="guest-photo-caption"
+                type="text"
+                maxLength={240}
+                placeholder="Vd: Chúc mừng đôi bạn trẻ hạnh phúc!"
+                value={caption}
+                onChange={(e) => setCaption(e.target.value)}
+                className="w-full min-h-11 px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-zen-primary"
+              />
+            </div>
+
+            {uploadError && (
+              <p role="alert" className="text-xs font-medium text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                {uploadError}
+              </p>
+            )}
+
+            <div className="flex gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setIsUploadOpen(false)}
-                className="text-gray-400 hover:text-gray-600 text-lg leading-none cursor-pointer"
+                className="flex-1 min-h-11 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-xs font-bold text-gray-700 cursor-pointer"
               >
-                ✕
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={!selectedFile || isUploading}
+                className="flex-1 min-h-11 py-2 rounded-xl bg-zen-primary hover:bg-zen-primary-hover disabled:opacity-50 text-white text-xs font-bold shadow-xs cursor-pointer flex items-center justify-center gap-1.5"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>{isUploading ? "Đang tối ưu & gửi..." : "Gửi ảnh ngay"}</span>
               </button>
             </div>
+          </form>
+        </div>
+      </Dialog>
 
-            <form onSubmit={handleSubmit} className="space-y-3">
-              {/* File input / Preview */}
-              <div>
-                <label className="text-[11px] font-bold text-gray-700 block mb-1">
-                  Chọn ảnh chụp của bạn:
-                </label>
-                {filePreview ? (
-                  <div className="relative aspect-video rounded-2xl overflow-hidden border border-gray-200 bg-gray-50">
-                    <img src={filePreview} alt="Preview" className="w-full h-full object-contain" />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedFile(null);
-                        setFilePreview(null);
-                      }}
-                      className="absolute top-2 right-2 p-1 rounded-full bg-black/60 text-white hover:bg-black/80"
-                    >
-                      <CloseIcon className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ) : (
-                  <label className="flex flex-col items-center justify-center p-6 border-2 border-dashed border-gray-300 hover:border-zen-primary rounded-2xl cursor-pointer bg-gray-50/50 hover:bg-rose-50/30 transition-colors">
-                    <Camera className="w-8 h-8 text-gray-400 mb-1" />
-                    <span className="text-xs font-bold text-gray-700">Chụp hoặc chọn ảnh từ máy</span>
-                    <span className="text-[10px] text-gray-400 mt-0.5">Hỗ trợ JPG, PNG, WebP (Tối đa 6MB)</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={handleFileChange}
-                      className="hidden"
-                    />
-                  </label>
+      {/* Photo Lightbox Dialog */}
+      <Dialog
+        isOpen={Boolean(lightboxPhoto)}
+        onClose={() => setLightboxPhoto(null)}
+        label={lightboxPhoto ? `Ảnh kỷ niệm của ${lightboxPhoto.senderName}` : "Xem ảnh kỷ niệm"}
+      >
+        {lightboxPhoto && (
+          <div className="bg-zinc-950 text-white w-full max-w-lg rounded-3xl overflow-hidden shadow-2xl border border-zinc-800">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-800">
+              <div className="min-w-0">
+                <p className="text-xs font-bold truncate">{lightboxPhoto.senderName}</p>
+                {lightboxPhoto.caption && (
+                  <p className="text-[11px] text-zinc-400 truncate">{lightboxPhoto.caption}</p>
                 )}
               </div>
-
-              <div>
-                <label className="text-[11px] font-bold text-gray-700 block mb-1">
-                  Tên của bạn / Bàn tiệc:
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Vd: Bạn Mai (Bàn 5)..."
-                  value={senderName}
-                  onChange={(e) => setSenderName(e.target.value)}
-                  className="w-full p-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-zen-primary"
-                />
-              </div>
-
-              <div>
-                <label className="text-[11px] font-bold text-gray-700 block mb-1">
-                  Lời nhắn gửi đôi uyên ương:
-                </label>
-                <input
-                  type="text"
-                  placeholder="Vd: Chúc mừng đôi bạn trẻ cực phẩm!..."
-                  value={caption}
-                  onChange={(e) => setCaption(e.target.value)}
-                  className="w-full p-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-zen-primary"
-                />
-              </div>
-
-              <div className="flex gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setIsUploadOpen(false)}
-                  className="flex-1 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-xs font-bold text-gray-600 cursor-pointer"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  disabled={!selectedFile || isUploading}
-                  className="flex-1 py-2 rounded-xl bg-zen-primary hover:bg-[#d93849] disabled:opacity-50 text-white text-xs font-bold shadow-xs cursor-pointer flex items-center justify-center gap-1"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>{isUploading ? "Đang gửi..." : "Gửi ảnh ngay"}</span>
-                </button>
-              </div>
-            </form>
+              <button
+                type="button"
+                onClick={() => setLightboxPhoto(null)}
+                className="min-h-11 min-w-11 flex items-center justify-center rounded-full text-zinc-300 hover:text-white hover:bg-zinc-800 cursor-pointer"
+                aria-label="Đóng xem ảnh"
+              >
+                <CloseIcon className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="bg-black flex items-center justify-center max-h-[70vh] overflow-hidden">
+              <img
+                src={lightboxPhoto.url}
+                alt={lightboxPhoto.caption || `Ảnh của ${lightboxPhoto.senderName}`}
+                className="max-h-[70vh] w-auto object-contain"
+              />
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </Dialog>
     </div>
   );
 }

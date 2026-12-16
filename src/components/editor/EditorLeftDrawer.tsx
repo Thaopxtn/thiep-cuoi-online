@@ -174,13 +174,20 @@ interface EditorLeftDrawerProps {
     stats: { textCount: number; photoCount: number; widgetCount: number }
   ) => void;
   onSelectElement?: (element: { id: string; type: string; props: any }) => void;
+  selectedElements?: SelectedElementData[];
+  onToggleSelectElement?: (element: { id: string; type: string; props: any }) => void;
   onRepairDecorations?: () => void;
   // Image & Album
   cardAlbum?: string[];
   onUpdateAlbum?: (album: string[]) => void;
   onAddImage: (url: string) => void;
   selectedElement?: SelectedElementData | null;
-  onUpdateElementProps?: (elementId: string, updatedProps: Record<string, any>) => void;
+  onUpdateElementProps?: (
+    elementId: string,
+    updatedProps: Record<string, any>,
+    options?: { recordHistory?: boolean }
+  ) => void;
+  onBatchUpdateElementProps?: (updates: Array<{ id: string; props: Record<string, any> }>) => void;
   // Text
   onAddText: (text: string, type: "heading" | "subheading" | "body") => void;
   // Background
@@ -245,12 +252,15 @@ export default function EditorLeftDrawer({
   onOpenAutoFillModal,
   onApplyAutoFill,
   onSelectElement,
+  selectedElements,
+  onToggleSelectElement,
   onRepairDecorations,
   onDuplicateElement,
   onDeleteElement,
   onAddImage,
   selectedElement,
   onUpdateElementProps,
+  onBatchUpdateElementProps,
   onAddText,
   currentBackground,
   onChangeBackground,
@@ -1792,8 +1802,11 @@ export default function EditorLeftDrawer({
           <PhotoshopLayersPanel
             nodes={nodes}
             selectedElement={selectedElement}
+            selectedElements={selectedElements}
             onSelectElement={(el) => { onSelectElement?.(el); closeCompactLibrary(); }}
-            onUpdateElementProps={(id, updated) => onUpdateElementProps?.(id, updated)}
+            onToggleSelectElement={onToggleSelectElement}
+            onUpdateElementProps={(id, updated, options) => onUpdateElementProps?.(id, updated, options)}
+            onBatchUpdateElementProps={onBatchUpdateElementProps}
             onDuplicateElement={onDuplicateElement}
             onDeleteElement={onDeleteElement}
             onRepairDecorations={onRepairDecorations}

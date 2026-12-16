@@ -33,6 +33,12 @@ import { useEditorSelection } from "@/hooks/useEditorSelection";
 import { resolveEditorSelection } from "@/lib/editorDocument";
 import { applyEditorCommand, type EditorCommand } from "@/lib/editorCommands";
 import { equalHistorySnapshots } from "@/lib/editorHistory";
+import {
+  extractEditorCardMeta,
+  mergeCardWithEditorMeta,
+  type EditorCardMeta,
+  type EditorDocumentSnapshot,
+} from "@/lib/editorCardMeta";
 import { smartRemoveBackground } from "@/lib/backgroundRemoval";
 import { getSafeImageUrl } from "@/lib/imageUtils";
 import { WeddingFrameItem } from "@/lib/framesCatalog";
@@ -97,11 +103,47 @@ export default function DesignTemplatePage() {
   const [templateName, setTemplateName] = useState<string>("Hồng Phong");
   const [currentZenloveTemplate, setCurrentZenloveTemplate] = useState<ZenLoveTemplate | null>(null);
 
-  // Canvas nodes tree
+  // Canvas nodes + editable card metadata unified in one undo/redo timeline
   const {
-    value: nodes, setValue: setNodes, history, historyIndex,
-    record: recordHistory, reset: resetHistory, undo: undoHistory, redo: redoHistory,
-  } = useEditorHistory<Record<string, any>>({}, { isEqual: equalHistorySnapshots });
+    value: docSnapshot,
+    setValue: setDocSnapshot,
+    history,
+    historyIndex,
+    record: recordDocHistory,
+    getValue: getDocSnapshot,
+    reset: resetDocHistory,
+    undo: undoHistory,
+    redo: redoHistory,
+  } = useEditorHistory<EditorDocumentSnapshot>(
+    { nodes: {}, meta: null },
+    { isEqual: equalHistorySnapshots }
+  );
+  const nodes = docSnapshot.nodes;
+  const setNodes = useCallback(
+    (action: React.SetStateAction<Record<string, any>>) => {
+      setDocSnapshot((prev) => {
+        const nextNodes = typeof action === "function" ? action(prev.nodes) : action;
+        return Object.is(nextNodes, prev.nodes) ? prev : { ...prev, nodes: nextNodes };
+      });
+    },
+    [setDocSnapshot]
+  );
+  const latestMetaRef = useRef<EditorCardMeta | null>(null);
+  const recordHistory = useCallback(
+    (newNodes: Record<string, any>, metaOverride?: EditorCardMeta | null) => {
+      const nextMeta = metaOverride !== undefined ? metaOverride : latestMetaRef.current;
+      recordDocHistory({ nodes: newNodes, meta: nextMeta });
+    },
+    [recordDocHistory]
+  );
+  const resetHistory = useCallback(
+    (newNodes: Record<string, any>, metaOverride?: EditorCardMeta | null) => {
+      const nextMeta = metaOverride !== undefined ? metaOverride : latestMetaRef.current;
+      latestMetaRef.current = nextMeta;
+      resetDocHistory({ nodes: newNodes, meta: nextMeta });
+    },
+    [resetDocHistory]
+  );
 
   // Selection stores IDs only; canvas and inspector resolve the same current nodes.
   const { nodeIds: selectedNodeIds, moduleId: selectedFixedModuleId, selectNodes, selectModule: setSelectedFixedModuleId, toggleNode, reconcile: reconcileSelection } = useEditorSelection<FixedModuleId>();
@@ -276,12 +318,23 @@ export default function DesignTemplatePage() {
 
   // Push new state to history
   const pushHistory = useCallback(
-    (newNodes: Record<string, any>) => {
-      recordHistory(newNodes);
+    (newNodes: Record<string, any>, metaOverride?: EditorCardMeta | null) => {
+      recordHistory(newNodes, metaOverride);
       // A command may also synchronize card metadata without changing its nodes.
       triggerDebouncedAutosave(newNodes);
     },
     [recordHistory, triggerDebouncedAutosave]
+  );
+
+  const pushMetaHistory = useCallback(
+    (nextMeta: EditorCardMeta, customNodes?: Record<string, any>) => {
+      latestMetaRef.current = nextMeta;
+      const activeNodes = customNodes ?? getDocSnapshot().nodes;
+      setDocSnapshot((prev) => ({ nodes: activeNodes, meta: nextMeta }));
+      recordDocHistory({ nodes: activeNodes, meta: nextMeta });
+      triggerDebouncedAutosave(activeNodes);
+    },
+    [getDocSnapshot, recordDocHistory, setDocSnapshot, triggerDebouncedAutosave]
   );
 
   // Cảnh báo người dùng nếu rời trang khi có thay đổi chưa lưu an toàn
@@ -358,7 +411,7 @@ export default function DesignTemplatePage() {
         const targetTplId = cardToApply.templateId || templateId;
         const { repairedNodes: repairedCardNodes } = repairAndLockDecorativeNodes(cardNodes, targetTplId);
         cardNodes = repairedCardNodes;
-        resetHistory(cardNodes);
+        resetHistory(cardNodes, extractEditorCardMeta(cardToApply));
 
         const realSlots = getRealWeddingPhotoSlots(cardNodes, targetTplId);
         const targetPhotoNode = realSlots[0]
@@ -631,23 +684,87 @@ export default function DesignTemplatePage() {
     reconcileSelection(new Set(Object.keys(restoredNodes)));
   };
 
+  const applyRestoredMeta = (restoredMeta: EditorCardMeta | null) => {
+    if (!restoredMeta) return;
+    latestMetaRef.current = restoredMeta;
+    setCustomCardData((prev) =>
+      mergeCardWithEditorMeta(prev || buildCardFromCurrentState(), restoredMeta)
+    );
+    isAlbumInitializedRef.current = true;
+    setCardAlbum(restoredMeta.album);
+    if (restoredMeta.effectConfig) setEffectConfig(restoredMeta.effectConfig);
+    setCurrentMusic({
+      title: restoredMeta.musicTitle,
+      url: restoredMeta.musicUrl,
+    });
+    if (restoredMeta.templateName) {
+      setTemplateName(restoredMeta.templateName);
+    }
+  };
+
   // History navigation is atomic even if several commands arrive before a render.
   const handleUndo = () => {
     const result = undoHistory();
     if (!result.changed) return;
-    restoreHistorySelection(result.value);
-    triggerDebouncedAutosave(result.value);
+    restoreHistorySelection(result.value.nodes);
+    applyRestoredMeta(result.value.meta);
+    triggerDebouncedAutosave(result.value.nodes);
   };
 
   const handleRedo = () => {
     const result = redoHistory();
     if (!result.changed) return;
-    restoreHistorySelection(result.value);
-    triggerDebouncedAutosave(result.value);
+    restoreHistorySelection(result.value.nodes);
+    applyRestoredMeta(result.value.meta);
+    triggerDebouncedAutosave(result.value.nodes);
   };
 
-  // Update element properties with two-way smart sync
-  const handleUpdateProps = (elementId: string, updatedProps: Record<string, any>) => {
+  // Commit coalesced pointer/slider gesture into a single undo entry
+  const handleCommitHistory = useCallback(() => {
+    const currentSnap = getDocSnapshot();
+    const metaToCommit = latestMetaRef.current ?? currentSnap.meta;
+    const changed = recordDocHistory({ nodes: currentSnap.nodes, meta: metaToCommit });
+    if (changed) {
+      reconcileSelection(new Set(Object.keys(currentSnap.nodes)));
+      triggerDebouncedAutosave(currentSnap.nodes);
+    }
+  }, [getDocSnapshot, reconcileSelection, recordDocHistory, triggerDebouncedAutosave]);
+
+  // Batch property updates (e.g. Lock All / Unlock All) in one undo step
+  const handleBatchUpdateProps = (updates: Array<{ id: string; props: Record<string, any> }>) => {
+    if (!updates.length) return;
+    setNodes((prev) => {
+      let changed = false;
+      const nextNodes = { ...prev };
+      for (const { id, props: patch } of updates) {
+        const existing = nextNodes[id];
+        if (!existing) continue;
+        if (
+          isDecorativeNode(id, existing) &&
+          patch.imgKey &&
+          patch.imgKey !== existing.props?.imgKey
+        ) {
+          continue;
+        }
+        nextNodes[id] = {
+          ...existing,
+          props: { ...existing.props, ...patch },
+        };
+        changed = true;
+      }
+      if (!changed) return prev;
+      pushHistory(nextNodes);
+      return nextNodes;
+    });
+  };
+
+  // Update element properties with two-way smart sync and optional history coalescing
+  const handleUpdateProps = (
+    elementId: string,
+    updatedProps: Record<string, any>,
+    options?: { recordHistory?: boolean }
+  ) => {
+    const shouldRecord = options?.recordHistory !== false;
     setNodes((prev) => {
       const existing = prev[elementId];
       if (!existing) return prev;
@@ -667,6 +784,7 @@ export default function DesignTemplatePage() {
         props: { ...existing.props, ...updatedProps },
       };
       let newNodes = { ...prev, [elementId]: nextNode };
+      let nextMeta = latestMetaRef.current;
 
       // ================= ĐỒNG BỘ HAI CHIỀU THÔNG MINH CHO VĂN BẢN (Text Synchronization) =================
       if (typeof updatedProps.text === "string") {
@@ -683,15 +801,17 @@ export default function DesignTemplatePage() {
           }
         }
         if (updatedCardPatch) {
-          setCustomCardData((prevCard) => {
-            const current = prevCard || buildCardFromCurrentState();
-            const merged = { ...current, ...updatedCardPatch };
-            return merged;
-          });
+          const current = customCardData || buildCardFromCurrentState();
+          const merged = { ...current, ...updatedCardPatch };
+          nextMeta = extractEditorCardMeta(merged);
+          latestMetaRef.current = nextMeta;
+          setCustomCardData(merged);
         }
       }
 
-      pushHistory(newNodes);
+      if (shouldRecord) {
+        pushHistory(newNodes, nextMeta);
+      }
 
       return newNodes;
     });
@@ -929,14 +1049,22 @@ export default function DesignTemplatePage() {
     });
   };
 
-  // Change background music with full persistence
+  // Change background music with full persistence & undo history
   const handleChangeMusic = (title: string, url: string) => {
     setCurrentMusic({ title, url });
+    const baseCard = customCardData || buildCardFromCurrentState();
+    const nextMeta: EditorCardMeta = {
+      ...(latestMetaRef.current || extractEditorCardMeta(baseCard)),
+      musicTitle: title,
+      musicUrl: url,
+    };
+    latestMetaRef.current = nextMeta;
+    setCustomCardData({ ...baseCard, musicTitle: title, musicUrl: url });
     setNodes((prev) => {
       const root = prev["ROOT"] || { type: { resolvedName: "GeometricBox" }, props: {} };
       const updatedProps = { ...root.props, musicTitle: title, musicUrl: url };
       const newNodes = { ...prev, ROOT: { ...root, props: updatedProps } };
-      pushHistory(newNodes);
+      pushHistory(newNodes, nextMeta);
       return newNodes;
     });
 
@@ -1785,11 +1913,22 @@ export default function DesignTemplatePage() {
       )
     );
 
+    const metaOverlay = latestMetaRef.current;
+    const rawBase = customCardData || existing;
+    const base = rawBase && metaOverlay
+      ? mergeCardWithEditorMeta(rawBase, metaOverlay)
+      : rawBase;
+    const activeAlbum = metaOverlay ? metaOverlay.album : cardAlbum;
+    const activeMusic = metaOverlay
+      ? { title: metaOverlay.musicTitle, url: metaOverlay.musicUrl }
+      : currentMusic;
+    const activeEffectConfig = metaOverlay?.effectConfig || effectConfig;
+
     let finalAlbum: string[];
     if (isAlbumInitializedRef.current) {
-      finalAlbum = cardAlbum;
-    } else if (cardAlbum.length > 0) {
-      finalAlbum = cardAlbum;
+      finalAlbum = activeAlbum;
+    } else if (activeAlbum.length > 0) {
+      finalAlbum = activeAlbum;
     } else if (Array.isArray(existing?.album)) {
       finalAlbum = existing.album;
     } else {
@@ -1800,7 +1939,6 @@ export default function DesignTemplatePage() {
       coverImage = finalAlbum[0];
     }
 
-    const base = customCardData || existing;
     const currentUserId = base?.userId || existing?.userId || user?.id;
 
     // Branded slug chuẩn: [Tên người dùng] + [Tên web (zenlove)] + [Mã mẫu] + [thông tin khác nếu có]
@@ -1856,8 +1994,8 @@ export default function DesignTemplatePage() {
       showAlbum: base?.showAlbum !== undefined ? base.showAlbum : (existing?.showAlbum !== undefined ? existing.showAlbum : true),
       loveStory: base?.loveStory !== undefined ? base.loveStory : (existing?.loveStory !== undefined ? existing.loveStory : DEFAULT_LOVE_STORY),
       envelopeTheme: base?.envelopeTheme || existing?.envelopeTheme || "traditional",
-      ambientEffect: effectConfig.type,
-      effectConfig: effectConfig,
+      ambientEffect: activeEffectConfig.type,
+      effectConfig: activeEffectConfig,
       cinematicFx: base?.cinematicFx || existing?.cinematicFx,
       groom: {
         userId: currentUserId,
@@ -1904,8 +2042,8 @@ export default function DesignTemplatePage() {
         },
       ]),
       album: finalAlbum,
-      musicTitle: currentMusic.title,
-      musicUrl: currentMusic.url,
+      musicTitle: activeMusic.title,
+      musicUrl: activeMusic.url,
       rsvps: base?.rsvps || existing?.rsvps || [],
       wishes: base?.wishes || existing?.wishes || [],
       fixedModuleStyles: base?.fixedModuleStyles || existing?.fixedModuleStyles,
@@ -1927,15 +2065,14 @@ export default function DesignTemplatePage() {
   const handleUpdateAlbum = (newAlbum: string[]) => {
     isAlbumInitializedRef.current = true;
     setCardAlbum(newAlbum);
-    setCustomCardData((prev) => {
-      const base = prev || buildCardFromCurrentState();
-      return {
-        ...base,
-        album: newAlbum,
-        coverImage: newAlbum[0] || base.coverImage,
-      };
-    });
-    triggerDebouncedAutosave();
+    const base = customCardData || buildCardFromCurrentState();
+    const updated: WeddingCard = {
+      ...base,
+      album: newAlbum,
+      coverImage: newAlbum[0] || base.coverImage,
+    };
+    setCustomCardData(updated);
+    pushMetaHistory(extractEditorCardMeta(updated));
   };
 
   // Manual Save Handler - Saves current state and syncs to Supabase server
@@ -1979,9 +2116,13 @@ export default function DesignTemplatePage() {
       return;
     }
     setCustomCardData(updatedCard);
+    const nextMeta = extractEditorCardMeta(updatedCard);
+    latestMetaRef.current = nextMeta;
     if (updatedCard.nodes && Object.keys(updatedCard.nodes).length > 0) {
       setNodes(updatedCard.nodes);
-      pushHistory(updatedCard.nodes);
+      recordHistory(updatedCard.nodes, nextMeta);
+    } else {
+      recordDocHistory({ nodes: getDocSnapshot().nodes, meta: nextMeta });
     }
     setCardAlbum(updatedCard.album || []);
     if (updatedCard.effectConfig) setEffectConfig(updatedCard.effectConfig);
@@ -2100,13 +2241,6 @@ export default function DesignTemplatePage() {
     updatedCard: Partial<WeddingCard>,
     stats: { textCount: number; photoCount: number; widgetCount: number }
   ) => {
-    setNodes(updatedNodes);
-    pushHistory(updatedNodes);
-
-    if (updatedCard.templateName) {
-      setTemplateName(updatedCard.templateName);
-    }
-
     const current = buildCardFromCurrentState();
     const merged: WeddingCard = {
       ...current,
@@ -2121,6 +2255,14 @@ export default function DesignTemplatePage() {
       },
       nodes: updatedNodes,
     };
+    const nextMeta = extractEditorCardMeta(merged);
+    latestMetaRef.current = nextMeta;
+    setNodes(updatedNodes);
+    pushHistory(updatedNodes, nextMeta);
+
+    if (updatedCard.templateName) {
+      setTemplateName(updatedCard.templateName);
+    }
     setCustomCardData(merged);
     saveCard(merged);
     if (updatedCard.album !== undefined) setCardAlbum(updatedCard.album);
@@ -2128,7 +2270,6 @@ export default function DesignTemplatePage() {
     if (updatedCard.musicTitle !== undefined || updatedCard.musicUrl !== undefined) {
       setCurrentMusic({ title: merged.musicTitle, url: merged.musicUrl });
     }
-    triggerDebouncedAutosave(updatedNodes);
 
     showToast(
       `✨ Đã tự động điền ${stats.textCount} nội dung, ${stats.photoCount} ảnh & ${stats.widgetCount} tiện ích!`
@@ -2202,18 +2343,16 @@ export default function DesignTemplatePage() {
   };
 
   const handleToggleFixedModuleCanvas = (key: keyof WeddingCard, value: boolean) => {
-    setCustomCardData((prev) => {
-      const base = prev || buildCardFromCurrentState();
-      const updated = { ...base, [key]: value };
-      return updated;
-    });
-    triggerDebouncedAutosave();
+    const base = customCardData || buildCardFromCurrentState();
+    const updated = { ...base, [key]: value };
+    setCustomCardData(updated);
+    pushMetaHistory(extractEditorCardMeta(updated));
     showToast(`${value ? "✓ Đã bật hiển thị" : "✕ Đã tắt"} khối trên bảng thiết kế!`);
   };
 
   const handleSaveFixedModuleConfig = (updatedCard: WeddingCard) => {
     setCustomCardData(updatedCard);
-    triggerDebouncedAutosave();
+    pushMetaHistory(extractEditorCardMeta(updatedCard));
     showToast("✨ Đã cập nhật thông tin & kiểu mẫu khối cố định!");
   };
 
@@ -2288,12 +2427,15 @@ export default function DesignTemplatePage() {
           onOpenAutoFillModal={() => setIsAutoFillModalOpen(true)}
           onApplyAutoFill={handleApplyAutoFill}
           onSelectElement={handleSelectElement}
+          selectedElements={selectedElements}
+          onToggleSelectElement={handleToggleSelectElement}
           onRepairDecorations={handleRepairDecorations}
           onDuplicateElement={handleDuplicateElement}
           onDeleteElement={handleDeleteElement}
           onAddImage={handleAddImage}
           selectedElement={selectedElement}
           onUpdateElementProps={handleUpdateProps}
+          onBatchUpdateElementProps={handleBatchUpdateProps}
           onAddText={handleAddText}
           currentBackground={{
             backgroundColor: nodes["ROOT"]?.props?.backgroundColor,
@@ -2328,43 +2470,48 @@ export default function DesignTemplatePage() {
           currentEffectConfig={effectConfig}
           onChangeEffectConfig={(newConf) => {
             setEffectConfig(newConf);
-            setCustomCardData((prev) => {
-              const base = prev || buildCardFromCurrentState();
-              return {
-                ...base,
-                ambientEffect: newConf.type,
-                effectConfig: newConf,
-              };
-            });
-            triggerDebouncedAutosave();
+            const base = customCardData || buildCardFromCurrentState();
+            const updated: WeddingCard = {
+              ...base,
+              ambientEffect: newConf.type,
+              effectConfig: newConf,
+            };
+            setCustomCardData(updated);
+            pushMetaHistory(extractEditorCardMeta(updated));
           }}
           onToggleEffect={(effName) => {
-            setEffectConfig((prev) => ({
-              ...prev,
+            const nextConf = {
+              ...effectConfig,
               type: effName as any,
               enabled: true,
-            }));
-            triggerDebouncedAutosave();
+            };
+            setEffectConfig(nextConf);
+            const base = customCardData || buildCardFromCurrentState();
+            const updated: WeddingCard = {
+              ...base,
+              ambientEffect: effName as any,
+              effectConfig: nextConf,
+            };
+            setCustomCardData(updated);
+            pushMetaHistory(extractEditorCardMeta(updated));
           }}
           onChangeEnvelopeTheme={(theme) => {
-            setCustomCardData((prev) => {
-              const base = prev || buildCardFromCurrentState();
-              return {
-                ...base,
-                envelopeTheme: theme as any,
-              };
-            });
-            triggerDebouncedAutosave();
+            const base = customCardData || buildCardFromCurrentState();
+            const updated: WeddingCard = {
+              ...base,
+              envelopeTheme: theme as any,
+            };
+            setCustomCardData(updated);
+            pushMetaHistory(extractEditorCardMeta(updated));
           }}
           onChangeCinematicFx={(fx) => {
-            setCustomCardData((prev) => {
-              const base = prev || buildCardFromCurrentState();
-              return {
-                ...base,
-                cinematicFx: fx,
-              };
-            });
-            triggerDebouncedAutosave();
+            const base = customCardData || buildCardFromCurrentState();
+            const updated: WeddingCard = {
+              ...base,
+              cinematicFx: fx,
+            };
+            setCustomCardData(updated);
+            pushMetaHistory(extractEditorCardMeta(updated));
           }}
           onPreviewEnvelope={() => {
             setIsPreviewEnvelopeOpen(true);
@@ -2381,6 +2528,7 @@ export default function DesignTemplatePage() {
           onSelectElements={handleSelectElements}
           onToggleSelectElement={handleToggleSelectElement}
           onUpdateElementProps={handleUpdateProps}
+          onCommitHistory={handleCommitHistory}
           onDeleteElement={handleDeleteElement}
           onDeleteMultipleElements={handleDeleteMultiple}
           onDuplicateElement={handleDuplicateElement}
@@ -2427,11 +2575,12 @@ export default function DesignTemplatePage() {
         <EditorRightInspector
           selectedElement={selectedElement}
           onUpdateProps={handleUpdateProps}
+          onCommitHistory={handleCommitHistory}
           selectedFixedModuleId={selectedFixedModuleId}
           card={customCardData || buildCardFromCurrentState()}
           onUpdateCard={(updated) => {
             setCustomCardData(updated);
-            triggerDebouncedAutosave();
+            pushMetaHistory(extractEditorCardMeta(updated));
           }}
           onToggleFixedModule={handleToggleFixedModuleCanvas}
           onCloseFixedModule={() => setSelectedFixedModuleId(null)}

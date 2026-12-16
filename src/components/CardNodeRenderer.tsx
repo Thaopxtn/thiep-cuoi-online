@@ -50,6 +50,7 @@ interface CardScrollAnimatedNodeProps {
   rotation: number;
   opacity: number;
   zIndex: number;
+  blendMode?: React.CSSProperties["mixBlendMode"];
   transition?: {
     effectEnabled?: boolean;
     effectType?: string;
@@ -73,6 +74,7 @@ function CardScrollAnimatedNode({
   rotation,
   opacity,
   zIndex,
+  blendMode,
   transition,
   hoverClass = "",
   continuousClass = "",
@@ -148,6 +150,7 @@ function CardScrollAnimatedNode({
           transform: `rotate(${rotation}deg)`,
           opacity: opacity,
           zIndex: zIndex,
+          mixBlendMode: blendMode || undefined,
         }}
       >
         <div className={`w-full h-full ${continuousClass}`}>
@@ -220,6 +223,7 @@ function CardScrollAnimatedNode({
         height: height === "auto" ? "auto" : `${height}px`,
         transform: `rotate(${rotation}deg)`,
         zIndex: zIndex,
+        mixBlendMode: blendMode || undefined,
       }}
     >
       <div
@@ -390,6 +394,7 @@ export default function CardNodeRenderer({
               rotation={rotation}
               opacity={opacity}
               zIndex={zIndex}
+              blendMode={props.blendMode || undefined}
               transition={transition}
               hoverClass={hoverClass}
               continuousClass={animClass}

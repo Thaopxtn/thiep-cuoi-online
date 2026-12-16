@@ -1,11 +1,28 @@
 # Tiến độ hoàn thiện ZenLove
 
+## 16/12/2026 — Hoàn thiện Guest Photo Wall bền vững, Gesture/Metadata History và đồng bộ Studio–Viewer
+
+- **Guest Photo Wall (`/api/show/[slug]/photos`, `src/lib/serverGuestPhotos.ts`, `src/components/show/InteractiveSections.tsx`):**
+  - Chuyển API ảnh khách mời sang dùng `getCardByIdOrSlugFromDb`, chặn slug không hợp lệ/path traversal, chỉ nhận ảnh với thiệp `status === "published"`, trả `503` khi DB/storage lỗi.
+  - Khi Supabase được cấu hình, lưu nhị phân ảnh và `index.json` bền vững trên bucket `wedding-cards/guest-photos/<cardId>/` (production không fallback ghi đĩa tạm thời); hỗ trợ `PATCH` thả tim và `DELETE` kiểm tra chủ sở hữu/admin.
+  - Phía client nén ảnh WebP bằng `compressImageToWebP` trước khi gửi (giới hạn 4MB khớp serverless), dùng `Dialog` chung cho hộp thoại tải ảnh và lightbox xem ảnh lớn, giải phóng `URL.revokeObjectURL` và hiển thị lỗi rõ ràng.
+- **Studio History, Gesture Coalescing & Renderer Parity (`src/lib/editorCardMeta.ts`, `src/hooks/useEditorHistory.ts`, `src/app/design-template/[id]/page.tsx`, `EditorCanvas.tsx`, `EditorRightInspector.tsx`, `PhotoshopLayersPanel.tsx`, `EditorTopContextualBar.tsx`, `EditorLivePreviewModal.tsx`, `CardNodeRenderer.tsx`):**
+  - Gom thao tác kéo đơn/nhóm, co giãn, xoay (chuột & cảm ứng) và kéo slider trong inspector thành **1 bước undo/autosave** khi kết thúc thao tác thay vì đẩy lịch sử từng frame; thao tác Khóa tất cả / Mở khóa tất cả / Hiện tất cả trong `PhotoshopLayersPanel` gom thành 1 bước undo qua `onBatchUpdateElementProps`, đồng thời hỗ trợ chọn nhiều layer bằng `Shift`/`Ctrl+click`.
+  - Hợp nhất metadata chỉnh sửa của `WeddingCard` (nhạc nền, album, hiệu ứng, bật/tắt & style module cố định, thông tin cô dâu/chú rể/sự kiện) vào snapshot undo/redo thống nhất (`EditorDocumentSnapshot`) và đồng bộ với `buildCardFromCurrentState` / autosave.
+  - Căn chỉnh renderer giữa Studio và trang xem: bổ sung `mixBlendMode` cho `CardNodeRenderer`, `gold-foil-shimmer` cho `EditorCanvas`; nâng cấp `EditorLivePreviewModal` dùng `Dialog` chung, truyền `groom`/`bride` cho `CardNodeRenderer` và sinh QR nội bộ bằng `qrcode-generator`; bổ sung `Escape` đóng popover trả focus và `aria-expanded`/`aria-pressed` ở `EditorTopContextualBar`.
+- **Kiểm chứng thực chạy:**
+  - `npm run check`: đạt **69/69 test files, 624/624 unit tests** (bao gồm `guestPhotoWall.test.ts` và `editorGestureAndMetaHistory.test.tsx`), TypeScript strict và ESLint đạt (còn cảnh báo `<img>` sẵn có).
+  - `npm run build`: đạt **228/228 trang** production build.
+  - `PLAYWRIGHT_CHANNEL=msedge npm run test:ui`: đạt **33 passed, 1 skipped** (bỏ qua viewport sweep thứ hai trên mobile theo thiết kế) trên Edge desktop & mobile.
+- **Giới hạn & việc chưa xác minh:** Kiểm thử Guest Photo Wall dùng mock `serverDb`/`serverAuth`/`fetchWithDeadline`; chưa kiểm chứng trực tiếp upload/xóa ảnh trên Supabase Storage thật hoặc triển khai mới lên Vercel trong phiên này.
+
 ## 16/11/2026 — Hoàn tất hậu kiểm yêu cầu triển khai web
 
 - Tiếp tục yêu cầu triển khai trực tiếp đang dở khi lượt lịch tới, không mở thêm tính năng Studio để tự phát hành. Bản `66696da` đã có Vercel Production success và cả hai job GitHub CI (`verify`, `integration`) đạt; canonical/robots/sitemap trên website thật dùng `https://thiep-cuoi-online-eight.vercel.app`, không còn localhost.
 - Kiểm tra Edge thực tế trên mobile375px phát hiện scrollWidth387px/scrollX12px do AnimateOnScroll của khối ngoài màn hình còn translateX28px. Thử CSS ngay trong phiên kiểm tra cho thấy `main overflow-x:clip` đưa về375px/scrollX0. Đã áp dụng đúng ở main của trang chủ; không tạo scroll container, không sửa editor, Navbar, support, footer hoặc login modal nằm ngoài main.
 - Bổ sung kiểm thử viewport ở normal motion trước lượt reduced-motion có sẵn, yêu cầu document vừa màn hình và không thể scroll ngang. Bản vá đạt **614 unit tests**, TypeScript/lint, **228 trang QA build**, **33 UI cases desktop/mobile đạt và1skip viewport có chủ đích**. Log `test-reports/deploy-final-{check,build,ui}.log`. Prefetch show metadata trả503 ở UI QA vì không chạy fixtureDB; không phải lỗi DB production hoặc test persistence.
 - Bản vá bố cục là phần hoàn tất hậu kiểm của yêu cầu triển khai web đã được giao; phát hành tiếp qua main/Vercel rồi kiểm tra URL/CI gắn commit mới nhất. Không áp SQL hoặc ghi dữ liệu khách để thử. Lịch nâng cấp còn mục chưa hoàn thành và tiếp tục hoạt động, lượt sau vẫn không tự push/deploy thay đổi mới.
+- Xác nhận cuối: **`a0aafc9` đã Production success** (GitHub deployment7808251057), [CI43749403544](https://github.com/Thaopxtn/thiep-cuoi-online/actions/runs/43749403544) có cả verify/integration success. Hậu kiểm website thật:6URL chính HTTP200; canonical/robots/sitemap không localhost; Edge1440px và375px có documentWidth đúng viewport, scrollX0, không pageerror. Bằng chứng `test-reports/deployment-a0aafc9.json`, ảnh `output/playwright/production/*-a0aafc9.png`. Ba hash dữ liệu không đổi; runtime QA đã dừng. Đây là ghi nhận sau phát hành trong workspace, không tạo thêm deployment chỉ để đẩy biên bản này.
 
 ## 15/11/2026 — Phát hành Studio lên Vercel
 

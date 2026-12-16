@@ -78,7 +78,12 @@ interface EditorCanvasProps {
   onSelectElement: (element: SelectedElementData | null) => void;
   onSelectElements?: (elements: SelectedElementData[]) => void;
   onToggleSelectElement?: (element: SelectedElementData) => void;
-  onUpdateElementProps: (elementId: string, updatedProps: Record<string, any>) => void;
+  onUpdateElementProps: (
+    elementId: string,
+    updatedProps: Record<string, any>,
+    options?: { recordHistory?: boolean }
+  ) => void;
+  onCommitHistory?: () => void;
   onDeleteElement: (elementId: string) => void;
   onDeleteMultipleElements?: (ids: string[]) => void;
   onDuplicateElement: (elementId: string) => void;
@@ -125,6 +130,7 @@ export default function EditorCanvas({
   onSelectElements,
   onToggleSelectElement,
   onUpdateElementProps,
+  onCommitHistory,
   onDeleteElement,
   onDeleteMultipleElements,
   onDuplicateElement,
@@ -392,10 +398,14 @@ export default function EditorCanvas({
       const dy = (moveEv.clientY - multiDragRef.current.startY) / zoomLevel;
 
       Object.entries(multiDragRef.current.initialPositions).forEach(([id, pos]) => {
-        onUpdateElementProps(id, {
-          left: Math.round(pos.left + dx),
-          top: Math.round(pos.top + dy),
-        });
+        onUpdateElementProps(
+          id,
+          {
+            left: Math.round(pos.left + dx),
+            top: Math.round(pos.top + dy),
+          },
+          { recordHistory: false }
+        );
       });
     };
 
@@ -404,6 +414,7 @@ export default function EditorCanvas({
       multiDragRef.current = null;
       window.removeEventListener("mousemove", handleMouseMove);
       window.removeEventListener("mouseup", handleMouseUp);
+      onCommitHistory?.();
     };
 
     window.addEventListener("mousemove", handleMouseMove);
@@ -761,10 +772,14 @@ export default function EditorCanvas({
           : null
       );
 
-      onUpdateElementProps(dragStartRef.current.elementId, {
-        left: newLeft,
-        top: newTop,
-      });
+      onUpdateElementProps(
+        dragStartRef.current.elementId,
+        {
+          left: newLeft,
+          top: newTop,
+        },
+        { recordHistory: false }
+      );
     };
 
     const handleMouseUp = () => {
@@ -775,6 +790,7 @@ export default function EditorCanvas({
       window.removeEventListener("mousemove", handleMouseMove);
       window.removeEventListener("mouseup", handleMouseUp);
 
+      onCommitHistory?.();
       if (isAntiOverlapActive && draggedElementId && onResolveOverlap) {
         onResolveOverlap(draggedElementId);
       }
@@ -801,13 +817,14 @@ export default function EditorCanvas({
       const rad = Math.atan2(moveEvent.clientY - centerY, moveEvent.clientX - centerX);
       let deg = Math.round((rad * 180) / Math.PI) - 90;
       if (deg < 0) deg += 360;
-      onUpdateElementProps(id, { rotation: deg });
+      onUpdateElementProps(id, { rotation: deg }, { recordHistory: false });
     };
 
     const handleMouseUp = () => {
       setIsRotating(false);
       window.removeEventListener("mousemove", handleMouseMove);
       window.removeEventListener("mouseup", handleMouseUp);
+      onCommitHistory?.();
     };
 
     window.addEventListener("mousemove", handleMouseMove);
@@ -896,12 +913,16 @@ export default function EditorCanvas({
         newHeight = potentialHeight;
       }
 
-      onUpdateElementProps(ref.elementId, {
-        width: newWidth,
-        height: newHeight,
-        left: newLeft,
-        top: newTop,
-      });
+      onUpdateElementProps(
+        ref.elementId,
+        {
+          width: newWidth,
+          height: newHeight,
+          left: newLeft,
+          top: newTop,
+        },
+        { recordHistory: false }
+      );
     };
 
     const handleMouseUp = () => {
@@ -911,6 +932,7 @@ export default function EditorCanvas({
       window.removeEventListener("mousemove", handleMouseMove);
       window.removeEventListener("mouseup", handleMouseUp);
 
+      onCommitHistory?.();
       if (isAntiOverlapActive && resizedId && onResolveOverlap) {
         onResolveOverlap(resizedId);
       }
@@ -947,10 +969,14 @@ export default function EditorCanvas({
       const dy = (t.clientY - dragStartRef.current.startY) / zoomLevel;
       const newLeft = Math.round(dragStartRef.current.initialLeft + dx);
       const newTop = Math.round(dragStartRef.current.initialTop + dy);
-      onUpdateElementProps(dragStartRef.current.elementId, {
-        left: newLeft,
-        top: newTop,
-      });
+      onUpdateElementProps(
+        dragStartRef.current.elementId,
+        {
+          left: newLeft,
+          top: newTop,
+        },
+        { recordHistory: false }
+      );
     };
 
     const handleTouchEnd = () => {
@@ -960,6 +986,7 @@ export default function EditorCanvas({
       window.removeEventListener("touchmove", handleTouchMove);
       window.removeEventListener("touchend", handleTouchEnd);
 
+      onCommitHistory?.();
       if (isAntiOverlapActive && draggedElementId && onResolveOverlap) {
         onResolveOverlap(draggedElementId);
       }
@@ -986,13 +1013,14 @@ export default function EditorCanvas({
       const rad = Math.atan2(t.clientY - centerY, t.clientX - centerX);
       let deg = Math.round((rad * 180) / Math.PI) - 90;
       if (deg < 0) deg += 360;
-      onUpdateElementProps(id, { rotation: deg });
+      onUpdateElementProps(id, { rotation: deg }, { recordHistory: false });
     };
 
     const handleTouchEnd = () => {
       setIsRotating(false);
       window.removeEventListener("touchmove", handleTouchMove);
       window.removeEventListener("touchend", handleTouchEnd);
+      onCommitHistory?.();
     };
 
     window.addEventListener("touchmove", handleTouchMove, { passive: true });
@@ -1067,12 +1095,16 @@ export default function EditorCanvas({
         newHeight = potentialHeight;
       }
 
-      onUpdateElementProps(ref.elementId, {
-        width: newWidth,
-        height: newHeight,
-        left: newLeft,
-        top: newTop,
-      });
+      onUpdateElementProps(
+        ref.elementId,
+        {
+          width: newWidth,
+          height: newHeight,
+          left: newLeft,
+          top: newTop,
+        },
+        { recordHistory: false }
+      );
     };
 
     const handleTouchEnd = () => {
@@ -1082,6 +1114,7 @@ export default function EditorCanvas({
       window.removeEventListener("touchmove", handleTouchMove);
       window.removeEventListener("touchend", handleTouchEnd);
 
+      onCommitHistory?.();
       if (isAntiOverlapActive && resizedId && onResolveOverlap) {
         onResolveOverlap(resizedId);
       }
@@ -1647,6 +1680,8 @@ export default function EditorCanvas({
                 type === "BankCardBox") && (
                 <div
                   className={`w-full h-full select-none ${
+                    props.goldFoil ? "gold-foil-shimmer" : ""
+                  } ${
                     props.fontFamily && props.fontFamily.startsWith("font-")
                       ? props.fontFamily
                       : ""

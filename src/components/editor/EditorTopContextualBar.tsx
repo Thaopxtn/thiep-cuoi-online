@@ -104,8 +104,12 @@ export default function EditorTopContextualBar({
   const sizeRef = useRef<HTMLDivElement>(null);
   const colorRef = useRef<HTMLDivElement>(null);
   const layerRef = useRef<HTMLDivElement>(null);
+  const fontTriggerRef = useRef<HTMLButtonElement>(null);
+  const sizeTriggerRef = useRef<HTMLButtonElement>(null);
+  const colorTriggerRef = useRef<HTMLButtonElement>(null);
+  const layerTriggerRef = useRef<HTMLButtonElement>(null);
 
-  // Close dropdowns when clicking outside
+  // Close dropdowns when clicking outside or pressing Escape (returning focus to trigger)
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
       const target = e.target as Node;
@@ -122,9 +126,37 @@ export default function EditorTopContextualBar({
         setIsLayerMenuOpen(false);
       }
     };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (isFontMenuOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+        setIsFontMenuOpen(false);
+        fontTriggerRef.current?.focus();
+      } else if (isSizeMenuOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+        setIsSizeMenuOpen(false);
+        sizeTriggerRef.current?.focus();
+      } else if (isColorMenuOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+        setIsColorMenuOpen(false);
+        colorTriggerRef.current?.focus();
+      } else if (isLayerMenuOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+        setIsLayerMenuOpen(false);
+        layerTriggerRef.current?.focus();
+      }
+    };
     window.addEventListener("mousedown", handleOutside);
-    return () => window.removeEventListener("mousedown", handleOutside);
-  }, []);
+    window.addEventListener("keydown", handleEscape);
+    return () => {
+      window.removeEventListener("mousedown", handleOutside);
+      window.removeEventListener("keydown", handleEscape);
+    };
+  }, [isFontMenuOpen, isSizeMenuOpen, isColorMenuOpen, isLayerMenuOpen]);
 
   const isText =
     type === "TextBox" ||
@@ -234,7 +266,11 @@ export default function EditorTopContextualBar({
           {/* A. Font Family Dropdown (Word Combobox Style) */}
           <div className="relative shrink-0" ref={fontRef}>
             <button
+              ref={fontTriggerRef}
               type="button"
+              aria-expanded={isFontMenuOpen}
+              aria-haspopup="listbox"
+              aria-label="Chọn phông chữ"
               onClick={() => {
                 setIsFontMenuOpen(!isFontMenuOpen);
                 setIsSizeMenuOpen(false);
@@ -318,7 +354,10 @@ export default function EditorTopContextualBar({
                   title="Nhập cỡ chữ"
                 />
                 <button
+                  ref={sizeTriggerRef}
                   type="button"
+                  aria-expanded={isSizeMenuOpen}
+                  aria-label="Danh sách cỡ chữ"
                   onClick={() => {
                     setIsSizeMenuOpen(!isSizeMenuOpen);
                     setIsFontMenuOpen(false);
@@ -382,6 +421,8 @@ export default function EditorTopContextualBar({
           <div className="flex items-center gap-0.5 shrink-0 bg-gray-50/80 p-0.5 rounded-lg border border-gray-200">
             <button
               type="button"
+              aria-pressed={isBold}
+              aria-label="In đậm"
               onClick={handleToggleBold}
               className={`w-7 h-7 rounded flex items-center justify-center text-xs font-bold transition-all cursor-pointer ${
                 isBold
@@ -394,6 +435,8 @@ export default function EditorTopContextualBar({
             </button>
             <button
               type="button"
+              aria-pressed={isItalic}
+              aria-label="In nghiêng"
               onClick={handleToggleItalic}
               className={`w-7 h-7 rounded flex items-center justify-center text-xs transition-all cursor-pointer ${
                 isItalic
@@ -406,6 +449,8 @@ export default function EditorTopContextualBar({
             </button>
             <button
               type="button"
+              aria-pressed={isUnderline}
+              aria-label="Gạch chân"
               onClick={handleToggleUnderline}
               className={`w-7 h-7 rounded flex items-center justify-center text-xs transition-all cursor-pointer ${
                 isUnderline
@@ -418,6 +463,8 @@ export default function EditorTopContextualBar({
             </button>
             <button
               type="button"
+              aria-pressed={isStrikethrough}
+              aria-label="Gạch ngang chữ"
               onClick={handleToggleStrikethrough}
               className={`w-7 h-7 rounded flex items-center justify-center text-xs transition-all cursor-pointer ${
                 isStrikethrough
@@ -433,7 +480,10 @@ export default function EditorTopContextualBar({
           {/* D. Font Color (Word-style Font Color button with color stripe) */}
           <div className="relative shrink-0" ref={colorRef}>
             <button
+              ref={colorTriggerRef}
               type="button"
+              aria-expanded={isColorMenuOpen}
+              aria-label="Chọn màu chữ"
               onClick={() => {
                 setIsColorMenuOpen(!isColorMenuOpen);
                 setIsFontMenuOpen(false);
@@ -508,6 +558,8 @@ export default function EditorTopContextualBar({
           <div className="flex items-center gap-0.5 shrink-0 bg-gray-50/80 p-0.5 rounded-lg border border-gray-200">
             <button
               type="button"
+              aria-pressed={props.textAlign === "left" || !props.textAlign}
+              aria-label="Căn trái"
               onClick={() => handleSetAlign("left")}
               className={`w-7 h-7 rounded flex items-center justify-center transition-all cursor-pointer ${
                 props.textAlign === "left" || !props.textAlign
@@ -520,6 +572,8 @@ export default function EditorTopContextualBar({
             </button>
             <button
               type="button"
+              aria-pressed={props.textAlign === "center"}
+              aria-label="Căn giữa"
               onClick={() => handleSetAlign("center")}
               className={`w-7 h-7 rounded flex items-center justify-center transition-all cursor-pointer ${
                 props.textAlign === "center"
@@ -532,6 +586,8 @@ export default function EditorTopContextualBar({
             </button>
             <button
               type="button"
+              aria-pressed={props.textAlign === "right"}
+              aria-label="Căn phải"
               onClick={() => handleSetAlign("right")}
               className={`w-7 h-7 rounded flex items-center justify-center transition-all cursor-pointer ${
                 props.textAlign === "right"
@@ -632,7 +688,10 @@ export default function EditorTopContextualBar({
         {/* Thứ tự lớp hiển thị (Z-Index) */}
         <div className="relative shrink-0" ref={layerRef}>
           <button
+            ref={layerTriggerRef}
             type="button"
+            aria-expanded={isLayerMenuOpen}
+            aria-label="Thứ tự lớp hiển thị"
             onClick={() => {
               setIsLayerMenuOpen(!isLayerMenuOpen);
               setIsFontMenuOpen(false);

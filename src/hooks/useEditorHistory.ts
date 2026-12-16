@@ -48,6 +48,13 @@ export function useEditorHistory<T>(initialValue: T, options: EditorHistoryOptio
     return previous.entries !== next.entries;
   }, [transition]);
 
+  const commit = useCallback(() => {
+    const { previous, next } = transition({ type: "record", value: current.current.value });
+    return { changed: previous.entries !== next.entries, value: next.value };
+  }, [transition]);
+
+  const getValue = useCallback(() => current.current.value, []);
+
   const reset = useCallback((value: T) => {
     transition({ type: "reset", value });
   }, [transition]);
@@ -62,5 +69,5 @@ export function useEditorHistory<T>(initialValue: T, options: EditorHistoryOptio
     return { changed: previous !== next, value: next.value };
   }, [transition]);
 
-  return { value: state.value, history: state.entries, historyIndex: state.index, setValue, record, reset, undo, redo };
+  return { value: state.value, history: state.entries, historyIndex: state.index, setValue, record, commit, getValue, reset, undo, redo };
 }

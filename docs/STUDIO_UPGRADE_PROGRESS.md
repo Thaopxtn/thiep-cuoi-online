@@ -6,6 +6,14 @@ Phát triển editor hiện có thành phần mềm thiết kế thiệp đồng
 
 Đọc `AGENTS.md`, `docs/ENGINEERING_STANDARDS.md`, `design-system/zenlove/MASTER.md` và `design-system/zenlove/pages/studio.md` trước mỗi đợt. Kiểm tra git status/diff; không ghi đè thay đổi mới của người dùng. Không chạy hai script untracked `scripts/xóa_update_ui_show.mjs` và `scripts/xóa_update_ui_templates.mjs`.
 
+## Đợt 16/12/2026 — Gesture coalescing, Metadata History, Layers & Renderer Parity
+
+- Đã thêm `editorCardMeta.ts` và hợp nhất `EditorDocumentSnapshot = { nodes, meta }` vào `useEditorHistory` (kèm `commit()` / `getValue()`), giúp undo/redo bao phủ cả thay đổi nhạc nền, album, hiệu ứng, cài đặt thiệp và bật/tắt/style khối cố định.
+- Đã triển khai gesture coalescing (`recordHistory: false` khi di chuyển, `onCommitHistory` khi nhả chuột/cảm ứng/slider) cho `EditorCanvas` (kéo đơn, kéo nhóm, xoay, resize, touch) và các slider của `EditorRightInspector`.
+- Đã cập nhật `PhotoshopLayersPanel` hỗ trợ chọn nhiều (`Shift`/`Ctrl+click`) và cập nhật hàng loạt 1 bước undo (`onBatchUpdateElementProps`); `EditorTopContextualBar` đóng popover bằng `Escape` trả focus kèm `aria-expanded`/`aria-pressed`; `EditorLivePreviewModal` dùng `Dialog` chung, QR cục bộ và truyền `groom`/`bride`; đồng bộ `mixBlendMode` ở `CardNodeRenderer` và `gold-foil-shimmer` ở `EditorCanvas`.
+- Kiểm chứng: `npm run check` (**69 files / 624 tests đạt**, TypeScript & ESLint đạt), `npm run build` (**228/228 trang**), `PLAYWRIGHT_CHANNEL=msedge npm run test:ui` (**33 đạt / 1 skip** trên Edge desktop & mobile).
+- Còn lại: tách tiếp các field preset/color sâu trong `EditorRightInspector` (3.6k dòng) và kiểm chứng end-to-end với Supabase Storage/Auth thật trên staging.
+
 ## Đợt 14–15/11/2026 — Nền tảng Studio
 
 - Định hướng UI: studio sáng/trung tính, rose giữ nhận diện; tác phẩm giữ màu/font riêng.
@@ -63,6 +71,8 @@ Lượt lịch tự động tiếp theo vẫn không tự push/deploy. Ngoài l�
 ### Hậu kiểm ngày16/11
 
 Yêu cầu triển khai trực tiếp đang dở được hoàn tất trước khi chuyển sang lượt nâng cấp Studio mới. Bản `66696da` đã được Vercel/CI xác nhận thành công và URL canonical thực tế đúng production. Hậu kiểm mobile phát hiện trang chủ có thể trượt ngang12px vì animation ngoài viewport; áp `overflow-x:clip` tại main trang chủ và kiểm thử normal motion. Bản vá đạt614 unit tests, build228 trang và33 UI cases/1skip; kết quả phát hành cuối xem GitHub/Vercel gắn HEAD. Không triển khai tính năng mới riêng của lịch hoặc sửa dữ liệu khách.
+
+Đã xác nhận revision cuối **`a0aafc9`**: Vercel Production và [GitHub CI](https://github.com/Thaopxtn/thiep-cuoi-online/actions/runs/43749403544) đều success. Website thực tế6endpoint HTTP200, canonical/robots/sitemap đúng origin; desktop1440/mobile375 không tràn ngang hoặc lỗi JS. Luồng ảnh khách gửi/durable storage vẫn là backlog cần kiểm chứng riêng, không coi liveness là chứng nhận toàn bộ dữ liệu production. Kết quả sau phát hành được ghi tại workspace; không phát hành thêm bản chỉ đổi biên bản này.
 
 Automation `ti-p-t-c-n-ng-c-p-zenlove-studio` gắn với chat này, chạy **01:50 hằng ngày** theo giờ máy (Asia/Bangkok, đã xác nhận Windows UTC+07:00). Lượt16/11 đã bắt đầu; lần kế tiếp **17/11/2026**. Trước khi chạy phải đọc hạn mức; nếu vẫn giới hạn thì ghi nhận và chờ lượt lịch sau. Không tự mua quota/reset hoặc đổi model. Khi toàn bộ lộ trình đã hoàn tất và không còn lý do tiếp tục, xóa automation bằng công cụ chính thức và thông báo đã dừng lịch.
 
