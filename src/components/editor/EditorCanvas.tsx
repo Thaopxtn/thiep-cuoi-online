@@ -1416,7 +1416,7 @@ export default function EditorCanvas({
       >
       {/* ================= INVITATION CANVAS CONTAINER ================= */}
       <div
-        className="relative bg-[#fbf8f2] shadow-[0_20px_50px_rgba(0,0,0,0.18)] rounded-xs overflow-hidden transition-transform duration-100 origin-top shrink-0 mb-20 flex flex-col"
+        className="zenlove-card-light-lock relative bg-[#fbf8f2] text-[#1c171a] shadow-[0_20px_50px_rgba(0,0,0,0.18)] rounded-xs overflow-hidden transition-transform duration-100 origin-top shrink-0 mb-20 flex flex-col"
         style={{
           width: `${canvasWidth}px`,
           minHeight: `${canvasHeight}px`,
@@ -1428,6 +1428,8 @@ export default function EditorCanvas({
           backgroundRepeat: "repeat-y",
           transform: `scale(${zoomLevel})`,
           transformOrigin: "top center",
+          colorScheme: "only light",
+          forcedColorAdjust: "none",
         }}
       >
         {/* LIVE AMBIENT CANVAS EFFECT CONFINED TO MOBILE CARD */}

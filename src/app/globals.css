@@ -6,6 +6,7 @@
 
 @layer base {
   :root {
+    color-scheme: only light;
     --background: 0 0% 100%;
     --foreground: 324 10% 10%;
     --primary: 352 60% 50%;
@@ -30,6 +31,9 @@
   }
 
   html {
+    color-scheme: only light;
+    background-color: #ffffff;
+    color: rgb(var(--zen-color-foreground));
     scroll-behavior: smooth;
     font-family: var(--zen-font-body);
     scroll-padding-top: 6rem;
@@ -38,7 +42,22 @@
   body {
     background-color: #ffffff;
     color: rgb(var(--zen-color-foreground));
+    color-scheme: only light;
     overflow-x: hidden;
+  }
+
+  input,
+  textarea,
+  select,
+  button,
+  dialog {
+    color-scheme: only light;
+  }
+
+  .zenlove-card-light-lock,
+  [data-testid="studio-canvas"] {
+    color-scheme: only light;
+    forced-color-adjust: none;
   }
 
   :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {

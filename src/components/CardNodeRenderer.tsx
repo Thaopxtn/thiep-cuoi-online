@@ -324,13 +324,16 @@ export default function CardNodeRenderer({
   return (
     <div
       ref={containerRef}
-      className="w-full relative overflow-hidden"
+      className="w-full relative overflow-hidden zenlove-card-light-lock"
       style={{
         height: `${effectiveBaseHeight * scale}px`,
+        colorScheme: "only light",
+        forcedColorAdjust: "none",
+        color: "#1c171a",
       }}
     >
       <div
-        className="absolute top-0 transition-transform duration-150 origin-top-left"
+        className="absolute top-0 transition-transform duration-150 origin-top-left zenlove-card-light-lock"
         style={{
           left: `${offsetX}px`,
           width: `${baseWidth}px`,
@@ -340,6 +343,9 @@ export default function CardNodeRenderer({
           backgroundSize: "100% auto",
           backgroundRepeat: "repeat-y",
           transform: `scale(${scale})`,
+          colorScheme: "only light",
+          forcedColorAdjust: "none",
+          color: "#1c171a",
         }}
       >
         {childNodes.map((child) => {

@@ -60,6 +60,7 @@ export default function Dialog({
       aria-label={label}
       aria-labelledby={labelledBy}
       aria-describedby={describedBy}
+      style={{ colorScheme: "only light" }}
       className="fixed inset-0 m-0 h-[100dvh] max-h-none w-screen max-w-none overflow-y-auto overscroll-contain border-0 bg-transparent p-0 text-inherit backdrop:bg-black/60 backdrop:backdrop-blur-sm"
       onCancel={(event) => {
         event.preventDefault();

@@ -836,7 +836,10 @@ export default function ShowInvitationPage() {
   const publishedMusicUrl = card.musicUrl ?? "https://cdn-resource.zenlove.me/mp3/thien-duong-voi-nguoi-thuong-diep-khuc-1787814882783-b1a24msg.mp3";
 
   return (
-    <div className="min-h-screen bg-[#f3efe6] flex flex-col items-center justify-start relative text-gray-800 selection:bg-rose-100 selection:text-zen-primary">
+    <div
+      className="zenlove-card-light-lock min-h-screen bg-[#f3efe6] flex flex-col items-center justify-start relative text-gray-800 selection:bg-rose-100 selection:text-zen-primary"
+      style={{ colorScheme: "only light", forcedColorAdjust: "none" }}
+    >
       {/* Background Wedding Audio with automatic failover */}
       {publishedMusicUrl && <audio
         ref={audioRef}
@@ -1011,7 +1014,10 @@ export default function ShowInvitationPage() {
       />
 
       {/* ================= MAIN MOBILE INVITATION CONTAINER ================= */}
-      <main className="w-full max-w-[500px] bg-white shadow-2xl min-h-screen relative flex flex-col overflow-hidden pb-20 sm:pb-28">
+      <main
+        className="zenlove-card-light-lock w-full max-w-[500px] bg-white text-gray-800 shadow-2xl min-h-screen relative flex flex-col overflow-hidden pb-20 sm:pb-28"
+        style={{ colorScheme: "only light", forcedColorAdjust: "none" }}
+      >
         {/* Personalized Welcome Banner if guest param exists */}
         {guestNameParam && (
           <div className="w-full bg-gradient-to-r from-[#511419] via-[#6d1a21] to-[#511419] text-white py-2.5 px-4 shadow-md flex items-center justify-between text-xs z-30 shrink-0">

@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Inter, Playfair_Display, Dancing_Script } from "next/font/google";
 import { AuthProvider } from "@/context/AuthContext";
 import LoginModal from "@/components/auth/LoginModal";
@@ -24,6 +24,10 @@ const dancingScript = Dancing_Script({
 });
 
 const siteUrl = getSiteUrl();
+
+export const viewport: Viewport = {
+  themeColor: "#ffffff",
+};
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
@@ -77,8 +81,15 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="vi" className={`${inter.variable} ${playfair.variable} ${dancingScript.variable}`}>
+    <html
+      lang="vi"
+      className={`${inter.variable} ${playfair.variable} ${dancingScript.variable}`}
+      style={{ colorScheme: "only light" }}
+    >
       <head>
+        <meta name="color-scheme" content="light only" />
+        <meta name="supported-color-schemes" content="light" />
+        <meta name="darkreader-lock" />
         <link rel="preconnect" href="https://cdn-resource.zenlove.me" crossOrigin="anonymous" />
         <link rel="preconnect" href="https://img.vietqr.io" crossOrigin="anonymous" />
         <link rel="preconnect" href="https://images.unsplash.com" crossOrigin="anonymous" />
@@ -128,7 +139,10 @@ export default function RootLayout({
           }}
         />
       </head>
-      <body className="antialiased selection:bg-rose-100 selection:text-zen-black">
+      <body
+        className="bg-white text-zen-black antialiased selection:bg-rose-100 selection:text-zen-black"
+        style={{ colorScheme: "only light" }}
+      >
         <a
           href="#main-content"
           className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-[10000] focus:px-4 focus:py-3 focus:bg-zen-primary focus:text-white focus:text-sm focus:font-semibold focus:rounded-full focus:shadow-lg"
