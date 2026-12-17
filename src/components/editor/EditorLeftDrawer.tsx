@@ -83,6 +83,7 @@ import {
   classifyTemplateElements,
   TemplateElementItem,
   repairAndLockDecorativeNodes,
+  getRealWeddingPhotoSlots,
 } from "@/lib/decorativeLockService";
 import { POPULAR_BANKS } from "@/lib/vietQrBankCodes";
 import { CURATED_WEDDING_SONGS } from "@/lib/weddingMusicLibrary";
@@ -328,6 +329,10 @@ export default function EditorLeftDrawer({
   const [venueName, setVenueName] = useState(card?.events?.[0]?.venue || "");
   const [address, setAddress] = useState(card?.events?.[0]?.address || "");
   const [mapUrl, setMapUrl] = useState(card?.events?.[0]?.mapUrl || "");
+  const [showAdvancedPeople, setShowAdvancedPeople] = useState(false);
+  const [replacingSlotId, setReplacingSlotId] = useState<string | null>(null);
+  const slotFileInputRef = useRef<HTMLInputElement>(null);
+  const targetPhotoSlotIdRef = useRef<string | null>(null);
 
   // Tùy chọn Bật/Tắt các mục cố định & sơ đồ hôn lễ
   const [showGiftBox, setShowGiftBox] = useState(card?.showGiftBox !== false);
@@ -991,6 +996,54 @@ export default function EditorLeftDrawer({
     }
   };
 
+  // Thay nhanh 1 khung ảnh cưới cụ thể ngay trong tab Thông tin
+  const handleReplaceSlotFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    const slotId = targetPhotoSlotIdRef.current;
+    if (!file || !slotId) return;
+
+    const previousImg = nodes?.[slotId]?.props?.imgKey || nodes?.[slotId]?.props?.src || "";
+    try {
+      setReplacingSlotId(slotId);
+      const result = await compressImageToWebP(file, { maxDimension: 1600, quality: 0.84 });
+      const formData = new FormData();
+      formData.append("file", result.file);
+      const res = await uploadFileToServer(formData);
+      let uploadedUrl = result.dataUrl;
+      if (res.ok) {
+        const json = await res.json();
+        if (json.url) uploadedUrl = json.url;
+      }
+
+      addUploadedImage(uploadedUrl);
+      onUpdateElementProps?.(
+        slotId,
+        { imgKey: uploadedUrl, src: uploadedUrl },
+        { recordHistory: true }
+      );
+
+      if (onUpdateAlbum) {
+        const replacedIndex = effectiveAlbum.findIndex((url) => isSameImageUrl(url, previousImg));
+        if (replacedIndex >= 0) {
+          const nextAlbum = [...effectiveAlbum];
+          nextAlbum[replacedIndex] = uploadedUrl;
+          onUpdateAlbum(nextAlbum);
+        } else {
+          onUpdateAlbum([uploadedUrl, ...effectiveAlbum.filter((u) => !isSameImageUrl(u, uploadedUrl))]);
+        }
+      }
+
+      setAutoFillSuccessMessage("✓ Đã thay ảnh cưới trực tiếp trên thiệp!");
+      setTimeout(() => setAutoFillSuccessMessage(null), 4000);
+    } catch (err) {
+      console.error("Lỗi thay ảnh khung cưới:", err);
+    } finally {
+      setReplacingSlotId(null);
+      targetPhotoSlotIdRef.current = null;
+      if (slotFileInputRef.current) slotFileInputRef.current.value = "";
+    }
+  };
+
   // Background image file upload
   const handleBgUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -1286,10 +1339,21 @@ export default function EditorLeftDrawer({
       {/* Drawer Body corresponding to activeTab */}
       <div className="min-h-0 flex-1 space-y-4 overflow-x-hidden overflow-y-auto overscroll-contain p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
         {/* ================= 0. TAB: THÔNG TIN THIỆP CƯỚI (ALL-IN-ONE) ================= */}
-        {activeTab === "autofill" && (
+        {activeTab === "autofill" && (() => {
+          const realPhotoSlots = getRealWeddingPhotoSlots(nodes || {}, card?.templateId || card?.slug);
+          return (
           <div className="space-y-4">
-            {/* Banner Thông Tin & Nút Hành Động Nhanh */}
-            <div className="p-3.5 rounded-2xl bg-gradient-to-br from-rose-50 via-pink-50 to-amber-50 border border-rose-200/80 shadow-xs space-y-2.5">
+            {/* Input ẩn để thay nhanh ảnh từng khung trên thiệp */}
+            <input
+              ref={slotFileInputRef}
+              type="file"
+              accept="image/*"
+              onChange={handleReplaceSlotFileChange}
+              className="hidden"
+            />
+
+            {/* Banner Thông Tin & Nút Hành Động Nhanh (Sticky để luôn lưu trong 1 chạm) */}
+            <div className="sticky -top-4 z-10 -mx-1 px-3 py-3 rounded-2xl bg-gradient-to-br from-rose-50 via-pink-50 to-amber-50 border border-rose-200/90 shadow-sm space-y-2.5 backdrop-blur-xs">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-[#e54153] to-[#ff5b70] text-white flex items-center justify-center shrink-0 shadow-xs">
@@ -1300,7 +1364,7 @@ export default function EditorLeftDrawer({
                       Thông Tin Thiệp Cưới
                     </h4>
                     <p className="text-[10px] text-gray-500">
-                      Điền 1 lần là xong • Tự động đồng bộ toàn bộ thiệp
+                      Sửa nhanh 1 lần • Đồng bộ toàn bộ thiệp
                     </p>
                   </div>
                 </div>
@@ -1311,7 +1375,7 @@ export default function EditorLeftDrawer({
                   className="px-2.5 py-1 rounded-xl bg-white/90 hover:bg-white text-[#e54153] text-[10px] font-bold border border-rose-200 shadow-2xs hover:shadow-xs transition-all cursor-pointer"
                   title="Điền nhanh dữ liệu mẫu để thử nghiệm"
                 >
-                  ⚡ Điền mẫu thử
+                  ⚡ Mẫu thử
                 </button>
               </div>
 
@@ -1334,25 +1398,29 @@ export default function EditorLeftDrawer({
               </div>
             )}
 
-            {/* PHẦN 1: THÔNG TIN CÔ DÂU & CHÚ RỂ (HAI NHÀ) */}
+            {/* PHẦN 1: THÔNG TIN CÔ DÂU & CHÚ RỂ */}
             <div className="p-3.5 rounded-2xl bg-white border border-gray-200 shadow-2xs space-y-3">
-              <div className="flex items-center gap-2 border-b border-gray-100 pb-2">
-                <Heart className="w-4 h-4 text-[#e54153]" />
-                <span className="text-xs font-bold text-gray-900">
-                  1. Cô Dâu & Chú Rể (Nhà Trai - Nhà Gái)
-                </span>
+              <div className="flex items-center justify-between gap-2 border-b border-gray-100 pb-2">
+                <div className="flex items-center gap-2">
+                  <Heart className="w-4 h-4 text-[#e54153]" />
+                  <span className="text-xs font-bold text-gray-900">
+                    1. Cô Dâu & Chú Rể
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAdvancedPeople((prev) => !prev)}
+                  className="text-[10px] font-bold text-[#e54153] hover:underline cursor-pointer"
+                >
+                  {showAdvancedPeople ? "Thu gọn gia đình" : "+ SĐT & Bố mẹ 2 bên"}
+                </button>
               </div>
 
-              {/* Nhà Trai / Chú Rể */}
+              {/* Tên Chú Rể */}
               <div className="p-2.5 rounded-xl bg-blue-50/40 border border-blue-100/80 space-y-2">
-                <span className="text-[11px] font-bold text-blue-900 flex items-center gap-1">
-                  <span>🎩</span>
-                  <span>Nhà Trai / Chú Rể</span>
-                </span>
-
                 <div className="space-y-1">
                   <div className="flex items-center justify-between">
-                    <label className="text-[10px] font-semibold text-gray-700">Tên Chú Rể <span className="text-rose-500 font-bold">*</span>:</label>
+                    <label className="text-[10px] font-semibold text-gray-700">🎩 Tên Chú Rể <span className="text-rose-500 font-bold">*</span>:</label>
                     <span className="text-[9px] text-gray-400 font-medium">Bắt buộc</span>
                   </div>
                   <input
@@ -1374,51 +1442,50 @@ export default function EditorLeftDrawer({
                   )}
                 </div>
 
-                <div className="space-y-1">
-                  <label className="text-[10px] font-semibold text-gray-600">Số điện thoại:</label>
-                  <input
-                    type="tel"
-                    value={groomPhone}
-                    onChange={(e) => setGroomPhone(e.target.value)}
-                    placeholder="VD: 0912 345 678"
-                    className="w-full text-xs p-2 rounded-xl border border-gray-200 focus:outline-none focus:border-[#e54153] bg-white"
-                  />
-                </div>
+                {showAdvancedPeople && (
+                  <>
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-semibold text-gray-600">Số điện thoại Chú Rể:</label>
+                      <input
+                        type="tel"
+                        value={groomPhone}
+                        onChange={(e) => setGroomPhone(e.target.value)}
+                        placeholder="VD: 0912 345 678"
+                        className="w-full text-xs p-2 rounded-xl border border-gray-200 focus:outline-none focus:border-[#e54153] bg-white"
+                      />
+                    </div>
 
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="space-y-1">
-                    <label className="text-[10px] font-semibold text-gray-600">Thân phụ (Bố):</label>
-                    <input
-                      type="text"
-                      value={groomFather}
-                      onChange={(e) => setGroomFather(e.target.value)}
-                      placeholder="Trần Văn Hùng"
-                      className="w-full text-xs p-2 rounded-xl border border-gray-200 focus:outline-none focus:border-[#e54153] bg-white"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-[10px] font-semibold text-gray-600">Thân mẫu (Mẹ):</label>
-                    <input
-                      type="text"
-                      value={groomMother}
-                      onChange={(e) => setGroomMother(e.target.value)}
-                      placeholder="Nguyễn Thị Mai"
-                      className="w-full text-xs p-2 rounded-xl border border-gray-200 focus:outline-none focus:border-[#e54153] bg-white"
-                    />
-                  </div>
-                </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-semibold text-gray-600">Thân phụ (Bố):</label>
+                        <input
+                          type="text"
+                          value={groomFather}
+                          onChange={(e) => setGroomFather(e.target.value)}
+                          placeholder="Trần Văn Hùng"
+                          className="w-full text-xs p-2 rounded-xl border border-gray-200 focus:outline-none focus:border-[#e54153] bg-white"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-semibold text-gray-600">Thân mẫu (Mẹ):</label>
+                        <input
+                          type="text"
+                          value={groomMother}
+                          onChange={(e) => setGroomMother(e.target.value)}
+                          placeholder="Nguyễn Thị Mai"
+                          className="w-full text-xs p-2 rounded-xl border border-gray-200 focus:outline-none focus:border-[#e54153] bg-white"
+                        />
+                      </div>
+                    </div>
+                  </>
+                )}
               </div>
 
-              {/* Nhà Gái / Cô Dâu */}
+              {/* Tên Cô Dâu */}
               <div className="p-2.5 rounded-xl bg-rose-50/40 border border-rose-100/80 space-y-2">
-                <span className="text-[11px] font-bold text-rose-900 flex items-center gap-1">
-                  <span>👰</span>
-                  <span>Nhà Gái / Cô Dâu</span>
-                </span>
-
                 <div className="space-y-1">
                   <div className="flex items-center justify-between">
-                    <label className="text-[10px] font-semibold text-gray-700">Tên Cô Dâu <span className="text-rose-500 font-bold">*</span>:</label>
+                    <label className="text-[10px] font-semibold text-gray-700">👰 Tên Cô Dâu <span className="text-rose-500 font-bold">*</span>:</label>
                     <span className="text-[9px] text-gray-400 font-medium">Bắt buộc</span>
                   </div>
                   <input
@@ -1440,41 +1507,102 @@ export default function EditorLeftDrawer({
                   )}
                 </div>
 
-                <div className="space-y-1">
-                  <label className="text-[10px] font-semibold text-gray-600">Số điện thoại:</label>
-                  <input
-                    type="tel"
-                    value={bridePhone}
-                    onChange={(e) => setBridePhone(e.target.value)}
-                    placeholder="VD: 0987 654 321"
-                    className="w-full text-xs p-2 rounded-xl border border-gray-200 focus:outline-none focus:border-[#e54153] bg-white"
-                  />
+                {showAdvancedPeople && (
+                  <>
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-semibold text-gray-600">Số điện thoại Cô Dâu:</label>
+                      <input
+                        type="tel"
+                        value={bridePhone}
+                        onChange={(e) => setBridePhone(e.target.value)}
+                        placeholder="VD: 0987 654 321"
+                        className="w-full text-xs p-2 rounded-xl border border-gray-200 focus:outline-none focus:border-[#e54153] bg-white"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-semibold text-gray-600">Thân phụ (Bố):</label>
+                        <input
+                          type="text"
+                          value={brideFather}
+                          onChange={(e) => setBrideFather(e.target.value)}
+                          placeholder="Phạm Quốc Tuấn"
+                          className="w-full text-xs p-2 rounded-xl border border-gray-200 focus:outline-none focus:border-[#e54153] bg-white"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-semibold text-gray-600">Thân mẫu (Mẹ):</label>
+                        <input
+                          type="text"
+                          value={brideMother}
+                          onChange={(e) => setBrideMother(e.target.value)}
+                          placeholder="Lê Thị Thảo"
+                          className="w-full text-xs p-2 rounded-xl border border-gray-200 focus:outline-none focus:border-[#e54153] bg-white"
+                        />
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* PHẦN 1.5: THAY NHANH ẢNH CƯỚI TRÊN THIỆP */}
+            {realPhotoSlots.length > 0 && (
+              <div className="p-3.5 rounded-2xl bg-white border border-gray-200 shadow-2xs space-y-2.5">
+                <div className="flex items-center justify-between border-b border-gray-100 pb-2">
+                  <div className="flex items-center gap-2">
+                    <Camera className="w-4 h-4 text-[#e54153]" />
+                    <span className="text-xs font-bold text-gray-900">
+                      Ảnh Cưới ({realPhotoSlots.length} khung)
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onSelectTab?.("image")}
+                    className="text-[10px] font-bold text-[#e54153] hover:underline cursor-pointer"
+                  >
+                    Quản lý Album ➔
+                  </button>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
-                  <div className="space-y-1">
-                    <label className="text-[10px] font-semibold text-gray-600">Thân phụ (Bố):</label>
-                    <input
-                      type="text"
-                      value={brideFather}
-                      onChange={(e) => setBrideFather(e.target.value)}
-                      placeholder="Phạm Quốc Tuấn"
-                      className="w-full text-xs p-2 rounded-xl border border-gray-200 focus:outline-none focus:border-[#e54153] bg-white"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-[10px] font-semibold text-gray-600">Thân mẫu (Mẹ):</label>
-                    <input
-                      type="text"
-                      value={brideMother}
-                      onChange={(e) => setBrideMother(e.target.value)}
-                      placeholder="Lê Thị Thảo"
-                      className="w-full text-xs p-2 rounded-xl border border-gray-200 focus:outline-none focus:border-[#e54153] bg-white"
-                    />
-                  </div>
+                  {realPhotoSlots.slice(0, 6).map((slot, idx) => {
+                    const imgSrc = getSafeImageUrl(slot.props?.imgKey || slot.props?.src || "");
+                    const isReplacing = replacingSlotId === slot.id;
+                    return (
+                      <div
+                        key={slot.id}
+                        className="group relative aspect-[4/3] rounded-xl overflow-hidden border border-gray-200 bg-gray-100"
+                      >
+                        <img
+                          src={imgSrc}
+                          alt={`Ảnh cưới #${idx + 1}`}
+                          onError={handleImageFallback}
+                          className="w-full h-full object-cover"
+                        />
+                        <div className="absolute inset-x-0 bottom-0 p-1.5 bg-gradient-to-t from-black/75 via-black/40 to-transparent flex items-center justify-between gap-1">
+                          <span className="text-[9px] font-bold text-white">
+                            {idx === 0 ? "Ảnh bìa #1" : `Ảnh #${idx + 1}`}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={isReplacing}
+                            onClick={() => {
+                              targetPhotoSlotIdRef.current = slot.id;
+                              slotFileInputRef.current?.click();
+                            }}
+                            className="px-2 py-0.5 rounded-lg bg-white text-gray-900 hover:bg-rose-500 hover:text-white text-[10px] font-bold transition-colors cursor-pointer disabled:opacity-60"
+                          >
+                            {isReplacing ? "..." : "Thay ảnh"}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
-            </div>
+            )}
 
             {/* PHẦN 2: THỜI GIAN & SƠ ĐỒ HÔN LỄ */}
             <div className="p-3.5 rounded-2xl bg-white border border-gray-200 shadow-2xs space-y-3">
@@ -1795,7 +1923,8 @@ export default function EditorLeftDrawer({
               <span>LƯU & ÁP DỤNG TOÀN BỘ THÔNG TIN</span>
             </button>
           </div>
-        )}
+          );
+        })()}
 
         {/* ================= TAB: THÀNH PHẦN THIỆP (LAYERS - PHOTOSHOP STYLE) ================= */}
         {activeTab === "layers" && (

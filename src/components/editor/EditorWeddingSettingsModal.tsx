@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   X,
   Check,
@@ -28,10 +28,39 @@ import {
   Volume2,
   Image as ImageIcon,
 } from "lucide-react";
+import Dialog from "@/components/ui/Dialog";
 import { WeddingCard, WeddingEvent } from "@/data/initialCards";
 import { generateVietQrUrl } from "@/lib/vietQrBankCodes";
 import { syncCardDataToCanvasNodes } from "@/lib/textSyncService";
 import { CURATED_WEDDING_SONGS, WeddingSong } from "@/lib/weddingMusicLibrary";
+
+const DEFAULT_MODAL_ALBUM_FALLBACK = [
+  "https://images.unsplash.com/photo-1519741497674-611481863552?q=80&w=800&auto=format&fit=crop",
+  "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?q=80&w=800&auto=format&fit=crop",
+  "https://images.unsplash.com/photo-1583939003579-730e3918a45a?q=80&w=800&auto=format&fit=crop",
+  "https://images.unsplash.com/photo-1465495976277-4387d4b0b4c6?q=80&w=800&auto=format&fit=crop",
+];
+
+/** Preserves an intentionally empty `album: []` on saved cards while still seeding undefined albums. */
+export function resolveModalAlbumPhotos(card: Pick<WeddingCard, "album">): string[] {
+  return Array.isArray(card.album) ? card.album : [...DEFAULT_MODAL_ALBUM_FALLBACK];
+}
+
+function resolveModalEvents(card: WeddingCard): WeddingEvent[] {
+  if (card.events && card.events.length > 0) {
+    return card.events;
+  }
+  return [
+    {
+      id: "evt-1",
+      title: "Lễ Thành Hôn",
+      time: `${card.weddingTime || "11:00"} • ${card.weddingDate || "2026-11-20"}`,
+      venue: "Trung tâm Tiệc cưới Trống Đồng Palace",
+      address: "Số 72 Quán Sứ, Hoàn Kiếm, Hà Nội",
+      mapUrl: "https://maps.google.com/?q=72+Quan+Su+Hanoi",
+    },
+  ];
+}
 
 const POPULAR_BANKS = [
   { code: "MB", name: "MB Bank (Quân Đội)" },
@@ -73,16 +102,8 @@ export default function EditorWeddingSettingsModal({
   const [previewingSongId, setPreviewingSongId] = useState<string | null>(null);
   const previewAudioRef = React.useRef<HTMLAudioElement | null>(null);
 
-  // Album state
-  const [albumPhotos, setAlbumPhotos] = useState<string[]>(() => {
-    if (card.album && card.album.length > 0) return card.album;
-    return [
-      "https://images.unsplash.com/photo-1519741497674-611481863552?q=80&w=800&auto=format&fit=crop",
-      "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?q=80&w=800&auto=format&fit=crop",
-      "https://images.unsplash.com/photo-1583939003579-730e3918a45a?q=80&w=800&auto=format&fit=crop",
-      "https://images.unsplash.com/photo-1465495976277-4387d4b0b4c6?q=80&w=800&auto=format&fit=crop",
-    ];
-  });
+  // Album state (preserves explicitly empty `card.album = []`)
+  const [albumPhotos, setAlbumPhotos] = useState<string[]>(() => resolveModalAlbumPhotos(card));
   const [newPhotoUrl, setNewPhotoUrl] = useState("");
 
   // Form states - Dâu Rể & Ngày Giờ
@@ -98,21 +119,7 @@ export default function EditorWeddingSettingsModal({
   const [lunarDate, setLunarDate] = useState(card.lunarDate || "");
 
   // Events & Sơ Đồ Danh Sách
-  const [events, setEvents] = useState<WeddingEvent[]>(() => {
-    if (card.events && card.events.length > 0) {
-      return card.events;
-    }
-    return [
-      {
-        id: "evt-1",
-        title: "Lễ Thành Hôn",
-        time: `${card.weddingTime || "11:00"} • ${card.weddingDate || "2026-11-20"}`,
-        venue: "Trung tâm Tiệc cưới Trống Đồng Palace",
-        address: "Số 72 Quán Sứ, Hoàn Kiếm, Hà Nội",
-        mapUrl: "https://maps.google.com/?q=72+Quan+Su+Hanoi",
-      },
-    ];
-  });
+  const [events, setEvents] = useState<WeddingEvent[]>(() => resolveModalEvents(card));
 
   // Bank groom
   const [groomBank, setGroomBank] = useState(card.groom.bankName || "MB BANK");
@@ -133,6 +140,38 @@ export default function EditorWeddingSettingsModal({
   const [showWishes, setShowWishes] = useState(card.showWishes !== false);
   const [showRsvp, setShowRsvp] = useState(card.showRsvp !== false);
   const [showEvents, setShowEvents] = useState(card.showEvents !== false);
+
+  // Synchronize state when modal opens or external card data updates
+  useEffect(() => {
+    if (!isOpen) {
+      if (previewAudioRef.current) previewAudioRef.current.pause();
+      setPreviewingSongId(null);
+      return;
+    }
+    setMusicTitle(card.musicTitle || CURATED_WEDDING_SONGS[0].title);
+    setMusicUrl(card.musicUrl || CURATED_WEDDING_SONGS[0].url);
+    setAlbumPhotos(resolveModalAlbumPhotos(card));
+    setGroomName(card.groom.name || "");
+    setBrideName(card.bride.name || "");
+    setGroomPhone(card.groom.phone || "");
+    setBridePhone(card.bride.phone || "");
+    setGroomParents(card.groom.parents || "");
+    setBrideParents(card.bride.parents || "");
+    setWeddingDate(card.weddingDate || "2026-11-20");
+    setWeddingTime(card.weddingTime || "11:00");
+    setLunarDate(card.lunarDate || "");
+    setEvents(resolveModalEvents(card));
+    setGroomBank(card.groom.bankName || "MB BANK");
+    setGroomAccount(card.groom.accountNumber || "");
+    setGroomAccountName(card.groom.accountName || card.groom.name || "");
+    setBrideBank(card.bride.bankName || "TECHCOMBANK");
+    setBrideAccount(card.bride.accountNumber || "");
+    setBrideAccountName(card.bride.accountName || card.bride.name || "");
+    setShowGiftBox(card.showGiftBox !== false);
+    setShowWishes(card.showWishes !== false);
+    setShowRsvp(card.showRsvp !== false);
+    setShowEvents(card.showEvents !== false);
+  }, [isOpen, card]);
 
   if (!isOpen) return null;
 
@@ -345,13 +384,9 @@ export default function EditorWeddingSettingsModal({
     );
 
   return (
-    <div
-      className="fixed inset-0 z-[999999] flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm animate-fade-in"
-      onClick={onClose}
-    >
+    <Dialog isOpen={isOpen} onClose={handleCloseModal} labelledBy="editor-settings-modal-title">
       <div
         className="w-full max-w-2xl bg-white rounded-3xl shadow-2xl overflow-hidden border border-gray-100 flex flex-col max-h-[92vh] animate-scale-up"
-        onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="px-6 py-4 bg-gradient-to-r from-stone-900 to-zinc-900 text-white flex items-center justify-between shrink-0">
@@ -360,7 +395,7 @@ export default function EditorWeddingSettingsModal({
               <Settings className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="font-bold text-sm sm:text-base text-white">
+              <h3 id="editor-settings-modal-title" className="font-bold text-sm sm:text-base text-white">
                 Chỉnh sửa các mục cố định & Sơ đồ hôn lễ
               </h3>
               <p className="text-[11px] text-zinc-400">
@@ -369,8 +404,10 @@ export default function EditorWeddingSettingsModal({
             </div>
           </div>
           <button
-            onClick={onClose}
-            className="w-8 h-8 rounded-full bg-zinc-800 hover:bg-zinc-700 text-zinc-400 hover:text-white flex items-center justify-center transition-colors"
+            type="button"
+            onClick={handleCloseModal}
+            aria-label="Đóng cài đặt thiệp"
+            className="w-8 h-8 rounded-full bg-zinc-800 hover:bg-zinc-700 text-zinc-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -1325,6 +1362,6 @@ export default function EditorWeddingSettingsModal({
           </button>
         </div>
       </div>
-    </div>
+    </Dialog>
   );
 }

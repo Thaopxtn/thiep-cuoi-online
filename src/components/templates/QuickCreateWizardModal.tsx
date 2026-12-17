@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Sparkles,
@@ -9,20 +9,118 @@ import {
   ChevronLeft,
   Calendar,
   Clock,
-  MapPin,
   Heart,
   CreditCard,
-  Image as ImageIcon,
   Check,
-  CheckCircle2,
   X,
   Upload,
+  Loader2,
+  AlertCircle,
+  Palette,
 } from "lucide-react";
+import Dialog from "@/components/ui/Dialog";
 import { ZENLOVE_TEMPLATES } from "@/data/zenloveTemplates";
 import { cloneTemplateToNewCard, saveCard, saveCardAsync, WeddingCard } from "@/lib/weddingCardService";
 import { apiFetch } from "@/lib/apiClient";
 import { POPULAR_VIETNAMESE_BANKS } from "@/lib/vietQrBankCodes";
 import { weddingSounds } from "@/lib/soundEffects";
+import { applyAutoFillToNodes, AutoFillFormData } from "@/lib/templateValidation";
+import { compressImageToWebP } from "@/lib/imageCompression";
+import { addUploadedImageToLibrary, uploadFileToServer } from "@/lib/mediaLibraryService";
+
+export interface QuickCreateWizardInputs {
+  groomName: string;
+  brideName: string;
+  groomPhone: string;
+  bridePhone: string;
+  weddingDate: string;
+  weddingTime: string;
+  venueName: string;
+  venueAddress: string;
+  bankCode: string;
+  accountNumber: string;
+  accountName: string;
+  coverImageUrl: string;
+}
+
+/** Applies Quick Create wizard fields to both card metadata and canvas nodes so templates render updated couple info immediately. */
+export function applyWizardInputsToClonedCard(
+  newCard: WeddingCard,
+  inputs: QuickCreateWizardInputs
+): WeddingCard {
+  const cleanGroom = inputs.groomName.trim();
+  const cleanBride = inputs.brideName.trim();
+  const cleanAccount = inputs.accountNumber.replace(/[^0-9]/g, "");
+  const cleanAccountName = inputs.accountName.trim().toUpperCase() || cleanGroom.toUpperCase();
+  const cleanVenue = inputs.venueName.trim() || newCard.events?.[0]?.venue || "Trung tâm tiệc cưới";
+  const cleanAddress = inputs.venueAddress.trim() || newCard.events?.[0]?.address || "Hà Nội";
+  const mapUrl = `https://maps.google.com/?q=${encodeURIComponent(`${cleanVenue} ${cleanAddress}`)}`;
+
+  const formData: AutoFillFormData = {
+    groomName: cleanGroom,
+    brideName: cleanBride,
+    groomPhone: inputs.groomPhone.trim(),
+    bridePhone: inputs.bridePhone.trim(),
+    groomBank: inputs.bankCode,
+    groomAccount: cleanAccount,
+    groomAccountName: cleanAccountName,
+    weddingDate: inputs.weddingDate,
+    weddingTime: inputs.weddingTime,
+    lunarDate: newCard.lunarDate || "",
+    venueName: cleanVenue,
+    address: cleanAddress,
+    mapUrl,
+    coverPhoto: inputs.coverImageUrl.trim() || undefined,
+  };
+
+  const { updatedNodes, updatedCard } = applyAutoFillToNodes(
+    newCard.nodes || {},
+    newCard,
+    formData
+  );
+
+  const nextAlbum =
+    inputs.coverImageUrl.trim() && !(newCard.album || []).includes(inputs.coverImageUrl.trim())
+      ? [inputs.coverImageUrl.trim(), ...(newCard.album || [])]
+      : newCard.album;
+
+  return {
+    ...newCard,
+    ...updatedCard,
+    name: updatedCard.name || `Thiệp Cưới - ${cleanGroom} & ${cleanBride}`,
+    nodes: updatedNodes,
+    weddingDate: inputs.weddingDate,
+    weddingTime: inputs.weddingTime,
+    coverImage: inputs.coverImageUrl.trim() || newCard.coverImage,
+    album: nextAlbum,
+    groom: {
+      ...newCard.groom,
+      ...(updatedCard.groom || {}),
+      name: cleanGroom,
+      phone: inputs.groomPhone.trim() || newCard.groom.phone,
+      bankName: inputs.bankCode,
+      accountNumber: cleanAccount || newCard.groom.accountNumber,
+      accountName: cleanAccountName || newCard.groom.accountName,
+    },
+    bride: {
+      ...newCard.bride,
+      ...(updatedCard.bride || {}),
+      name: cleanBride,
+      phone: inputs.bridePhone.trim() || newCard.bride.phone,
+    },
+    events: [
+      {
+        id: newCard.events?.[0]?.id || "event_main_reception",
+        title: newCard.events?.[0]?.title || "Tiệc Cưới Thân Mật",
+        time: `${inputs.weddingTime} • ${inputs.weddingDate}`,
+        venue: cleanVenue,
+        address: cleanAddress,
+        mapUrl,
+      },
+    ],
+    status: "draft",
+  };
+}
 
 interface QuickCreateWizardModalProps {
   isOpen: boolean;
@@ -39,7 +137,11 @@ export default function QuickCreateWizardModal({
 }: QuickCreateWizardModalProps) {
   const router = useRouter();
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submittingMode, setSubmittingMode] = useState<"publish" | "studio" | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isUploadingCover, setIsUploadingCover] = useState(false);
+  const coverInputRef = useRef<HTMLInputElement>(null);
+  const isSubmitting = submittingMode !== null;
 
   // Step 1: Template selection
   const [selectedTemplateId, setSelectedTemplateId] = useState(
@@ -93,25 +195,71 @@ export default function QuickCreateWizardModal({
 
   const popularTemplates = ZENLOVE_TEMPLATES.slice(0, 6);
 
-  const handleNextStep = () => {
-    if (step === 2 && (!groomName.trim() || !brideName.trim())) {
-      alert("Vui lòng điền tên Chú Rể và Cô Dâu để tiếp tục.");
+  const handleGoToStep = (targetStep: 1 | 2 | 3 | 4) => {
+    setErrorMessage(null);
+    if (targetStep > 2 && (!groomName.trim() || !brideName.trim())) {
+      setStep(2);
+      setErrorMessage("Vui lòng điền tên Chú Rể và Cô Dâu để tiếp tục.");
       return;
     }
     try {
       weddingSounds.playSoftClick();
     } catch {}
-    if (step < 4) setStep((step + 1) as any);
+    setStep(targetStep);
   };
 
-  const handlePrevStep = () => {
+  const handleNextStep = () => {
+    setErrorMessage(null);
+    if (step === 2 && (!groomName.trim() || !brideName.trim())) {
+      setErrorMessage("Vui lòng điền tên Chú Rể và Cô Dâu để tiếp tục.");
+      return;
+    }
     try {
       weddingSounds.playSoftClick();
     } catch {}
-    if (step > 1) setStep((step - 1) as any);
+    if (step < 4) setStep((step + 1) as 1 | 2 | 3 | 4);
   };
 
-  const handleFinishAndCreate = async () => {
+  const handlePrevStep = () => {
+    setErrorMessage(null);
+    try {
+      weddingSounds.playSoftClick();
+    } catch {}
+    if (step > 1) setStep((step - 1) as 1 | 2 | 3 | 4);
+  };
+
+  const handleCoverFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setErrorMessage(null);
+    try {
+      setIsUploadingCover(true);
+      const result = await compressImageToWebP(file, { maxDimension: 1400, quality: 0.84 });
+      const fd = new FormData();
+      fd.append("file", result.file);
+      const res = await uploadFileToServer(fd);
+      let finalUrl = result.dataUrl;
+      if (res.ok) {
+        const json = await res.json();
+        if (json.url) finalUrl = json.url;
+      }
+      addUploadedImageToLibrary(finalUrl);
+      setCoverImageUrl(finalUrl);
+    } catch {
+      setErrorMessage("Không thể tải ảnh lên. Bạn vẫn có thể dán link ảnh hoặc để trống dùng ảnh mẫu.");
+    } finally {
+      setIsUploadingCover(false);
+      if (coverInputRef.current) coverInputRef.current.value = "";
+    }
+  };
+
+  const handleFinishAndCreate = async (mode: "publish" | "studio" = "publish") => {
+    setErrorMessage(null);
+    if (!groomName.trim() || !brideName.trim()) {
+      setStep(2);
+      setErrorMessage("Vui lòng điền tên Chú Rể và Cô Dâu để tạo thiệp.");
+      return;
+    }
     if (!userId) {
       try {
         sessionStorage.setItem(
@@ -138,7 +286,7 @@ export default function QuickCreateWizardModal({
     }
 
     try {
-      setIsSubmitting(true);
+      setSubmittingMode(mode);
       try {
         weddingSounds.playCelebration();
       } catch {}
@@ -151,41 +299,33 @@ export default function QuickCreateWizardModal({
         userId
       );
 
-      // 2. Update card with user inputs
-      const updatedCard: WeddingCard = {
-        ...newCard,
+      // 2. Áp dụng toàn bộ thông tin & đồng bộ trực tiếp vào cây Canvas nodes + metadata
+      const updatedCard = applyWizardInputsToClonedCard(newCard, {
+        groomName,
+        brideName,
+        groomPhone,
+        bridePhone,
         weddingDate,
         weddingTime,
-        coverImage: coverImageUrl || newCard.coverImage,
-        groom: {
-          ...newCard.groom,
-          name: groomName.trim(),
-          phone: groomPhone.trim() || newCard.groom.phone,
-          bankName: bankCode,
-          accountNumber: accountNumber.trim() || newCard.groom.accountNumber,
-          accountName: accountName.trim() || groomName.trim(),
-        },
-        bride: {
-          ...newCard.bride,
-          name: brideName.trim(),
-          phone: bridePhone.trim() || newCard.bride.phone,
-        },
-        events: [
-          {
-            id: "event_main_reception",
-            title: "Tiệc Cưới Thân Mật",
-            time: weddingTime,
-            venue: venueName.trim() || "Trung tâm tiệc cưới",
-            address: venueAddress.trim() || "Hà Nội",
-          },
-        ],
-        status: "draft",
-      };
+        venueName,
+        venueAddress,
+        bankCode,
+        accountNumber,
+        accountName,
+        coverImageUrl,
+      });
 
       // 3. Lưu thông tin cập nhật lên máy chủ
       const saveRes = await saveCardAsync(updatedCard);
       if (!saveRes.success) {
         throw new Error(saveRes.message || "Không thể lưu thiệp cưới lên máy chủ.");
+      }
+
+      if (mode === "studio") {
+        saveCard(updatedCard);
+        onClose();
+        router.push(`/design-template/${updatedCard.id}`);
+        return;
       }
 
       // 4. Xuất bản thiệp có xác nhận từ máy chủ
@@ -207,32 +347,35 @@ export default function QuickCreateWizardModal({
 
       // Chuyển hướng tới trang thiệp đã xuất bản thành công
       router.push(`/show/${finalCard.slug}`);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error("Lỗi khi tạo thiệp nhanh:", err);
-      alert(err.message || "Không thể tạo thiệp, vui lòng thử lại.");
+      const message = err instanceof Error ? err.message : "Không thể tạo thiệp, vui lòng thử lại.";
+      setErrorMessage(message);
     } finally {
-      setIsSubmitting(false);
+      setSubmittingMode(null);
     }
   };
 
+  const stepLabels = ["Chọn Mẫu", "Dâu & Rể", "Ngày & Nơi", "QR & Ảnh"] as const;
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white w-full max-w-lg rounded-3xl p-6 sm:p-7 shadow-2xl border border-gray-100 flex flex-col gap-5 animate-scale-up max-h-[90vh] overflow-y-auto">
+    <Dialog isOpen={isOpen} onClose={onClose} labelledBy="quick-create-wizard-title">
+      <div className="bg-white w-full max-w-lg rounded-3xl p-5 sm:p-7 shadow-2xl border border-gray-100 flex flex-col gap-4 animate-scale-up max-h-[90vh] overflow-y-auto">
         {/* Header */}
         <div className="flex items-center justify-between border-b pb-3 border-gray-100">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-xl bg-amber-500/10 text-amber-700 flex items-center justify-center font-bold">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-amber-500/10 text-amber-700 flex items-center justify-center font-bold">
               <Zap className="w-4 h-4 text-amber-600 fill-amber-600" />
             </div>
             <div>
-              <h3 className="text-sm sm:text-base font-bold text-gray-900 flex items-center gap-1.5">
-                <span>Tạo Thiệp Siêu Tốc Trong 3 Phút</span>
-                <span className="px-2 py-0.2 rounded-full bg-rose-50 text-zen-primary text-[10px] font-bold">
-                  Dành cho Mobile
+              <h3 id="quick-create-wizard-title" className="text-sm sm:text-base font-bold text-gray-900 flex items-center gap-1.5">
+                <span>Tạo Thiệp Nhanh 4 Bước</span>
+                <span className="px-2 py-0.5 rounded-full bg-rose-50 text-zen-primary text-[10px] font-bold">
+                  Đồng bộ 100%
                 </span>
               </h3>
               <p className="text-[11px] text-gray-500">
-                Bước {step}/4: {step === 1 ? "Chọn Mẫu" : step === 2 ? "Cô Dâu & Chú Rể" : step === 3 ? "Thời Gian & Sảnh Tiệc" : "Mừng Cưới VietQR"}
+                Bước {step}/4: {stepLabels[step - 1]}
               </p>
             </div>
           </div>
@@ -240,23 +383,45 @@ export default function QuickCreateWizardModal({
           <button
             type="button"
             onClick={onClose}
-            className="text-gray-400 hover:text-gray-600 text-lg leading-none cursor-pointer"
+            aria-label="Đóng hộp thoại tạo thiệp nhanh"
+            className="w-9 h-9 rounded-full flex items-center justify-center text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-colors cursor-pointer"
           >
-            ✕
+            <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Step Progress Dots */}
-        <div className="flex items-center gap-2">
-          {[1, 2, 3, 4].map((s) => (
-            <div
+        {/* Step Progress Pills (clickable for fast jump) */}
+        <div className="grid grid-cols-4 gap-1.5" role="tablist" aria-label="Các bước tạo thiệp">
+          {([1, 2, 3, 4] as const).map((s) => (
+            <button
               key={s}
-              className={`flex-1 h-1.5 rounded-full transition-all duration-300 ${
-                s <= step ? "bg-zen-primary" : "bg-gray-200"
-              }`}
-            />
+              type="button"
+              role="tab"
+              aria-selected={step === s}
+              onClick={() => handleGoToStep(s)}
+              className="flex flex-col items-start gap-1 text-left cursor-pointer group"
+            >
+              <div
+                className={`w-full h-1.5 rounded-full transition-all duration-300 ${
+                  s <= step ? "bg-zen-primary" : "bg-gray-200 group-hover:bg-gray-300"
+                }`}
+              />
+              <span className={`text-[10px] font-semibold truncate w-full ${step === s ? "text-zen-primary" : "text-gray-400"}`}>
+                {s}. {stepLabels[s - 1]}
+              </span>
+            </button>
           ))}
         </div>
+
+        {errorMessage && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs font-medium text-rose-700"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{errorMessage}</span>
+          </div>
+        )}
 
         {/* ================= STEP 1: CHỌN MẪU THIỆP ================= */}
         {step === 1 && (
@@ -502,28 +667,66 @@ export default function QuickCreateWizardModal({
               </div>
             </div>
 
-            <div>
-              <label className="text-[11px] font-bold text-gray-700 block mb-1">
-                Đường dẫn ảnh cưới đại diện (tùy chọn):
+            <div className="space-y-2">
+              <label className="text-[11px] font-bold text-gray-700 block">
+                Ảnh cưới đại diện (tùy chọn):
               </label>
-              <input
-                type="url"
-                placeholder="https://... (hoặc để trống để dùng ảnh mẫu)"
-                value={coverImageUrl}
-                onChange={(e) => setCoverImageUrl(e.target.value)}
-                className="w-full px-3 py-2 text-xs border border-gray-300 rounded-xl focus:outline-none focus:border-zen-primary"
-              />
+              <div className="flex items-center gap-2">
+                <input
+                  ref={coverInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleCoverFileUpload}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => coverInputRef.current?.click()}
+                  disabled={isUploadingCover}
+                  className="px-3 py-2 rounded-xl border border-rose-200 bg-rose-50/70 hover:bg-rose-100 text-zen-primary text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
+                >
+                  {isUploadingCover ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                  <span>{isUploadingCover ? "Đang tải..." : "Tải ảnh từ máy"}</span>
+                </button>
+                <input
+                  type="url"
+                  placeholder="Hoặc dán URL ảnh (tùy chọn)"
+                  value={coverImageUrl}
+                  onChange={(e) => setCoverImageUrl(e.target.value)}
+                  className="w-full px-3 py-2 text-xs border border-gray-300 rounded-xl focus:outline-none focus:border-zen-primary"
+                />
+              </div>
+              {coverImageUrl && (
+                <div className="flex items-center gap-2.5 p-2 rounded-xl bg-gray-50 border border-gray-200">
+                  <img
+                    src={coverImageUrl}
+                    alt="Xem trước ảnh bìa"
+                    className="w-10 h-10 rounded-lg object-cover border border-gray-200 shrink-0"
+                  />
+                  <span className="text-[11px] text-gray-600 truncate flex-1">
+                    Ảnh bìa sẽ tự động thay vào khung ảnh đầu tiên của thiệp
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setCoverImageUrl("")}
+                    className="text-[11px] font-semibold text-gray-500 hover:text-rose-600 px-2 py-1 cursor-pointer"
+                  >
+                    Xóa
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         )}
 
         {/* Footer Navigation Buttons */}
-        <div className="flex items-center justify-between pt-3 border-t border-gray-100">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-gray-100">
           {step > 1 ? (
             <button
               type="button"
               onClick={handlePrevStep}
-              className="px-4 py-2 rounded-xl text-xs font-bold text-gray-600 hover:bg-gray-100 flex items-center gap-1 cursor-pointer"
+              disabled={isSubmitting}
+              className="px-4 min-h-[40px] rounded-xl text-xs font-bold text-gray-600 hover:bg-gray-100 flex items-center gap-1 cursor-pointer disabled:opacity-50"
             >
               <ChevronLeft className="w-3.5 h-3.5" />
               <span>Quay lại</span>
@@ -536,24 +739,39 @@ export default function QuickCreateWizardModal({
             <button
               type="button"
               onClick={handleNextStep}
-              className="px-5 py-2.5 rounded-xl bg-zen-primary hover:bg-[#d93849] text-white text-xs font-bold shadow-md shadow-zen-primary/20 flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer"
+              className="px-5 min-h-[40px] rounded-xl bg-zen-primary hover:bg-[#d93849] text-white text-xs font-bold shadow-md shadow-zen-primary/20 flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer"
             >
               <span>Tiếp theo</span>
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
           ) : (
-            <button
-              type="button"
-              onClick={handleFinishAndCreate}
-              disabled={isSubmitting}
-              className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-zen-primary to-amber-600 hover:opacity-95 text-white text-xs font-bold shadow-lg shadow-zen-primary/30 flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer disabled:opacity-50"
-            >
-              <Sparkles className="w-4 h-4 text-amber-200 animate-spin" />
-              <span>{isSubmitting ? "Đang xuất bản thiệp..." : "🚀 Xuất Bản Thiệp Ngay"}</span>
-            </button>
+            <div className="flex items-center gap-2 flex-wrap justify-end">
+              <button
+                type="button"
+                onClick={() => handleFinishAndCreate("studio")}
+                disabled={isSubmitting}
+                className="px-3.5 min-h-[40px] rounded-xl border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <Palette className="w-3.5 h-3.5 text-zen-primary" />
+                <span>{submittingMode === "studio" ? "Đang mở..." : "Mở Studio sửa tiếp"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleFinishAndCreate("publish")}
+                disabled={isSubmitting}
+                className="px-5 min-h-[40px] rounded-xl bg-gradient-to-r from-zen-primary to-amber-600 hover:opacity-95 text-white text-xs font-bold shadow-lg shadow-zen-primary/30 flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer disabled:opacity-50"
+              >
+                {submittingMode === "publish" ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Sparkles className="w-4 h-4 text-amber-200" />
+                )}
+                <span>{submittingMode === "publish" ? "Đang xuất bản..." : "Xuất bản thiệp ngay"}</span>
+              </button>
+            </div>
           )}
         </div>
       </div>
-    </div>
+    </Dialog>
   );
 }

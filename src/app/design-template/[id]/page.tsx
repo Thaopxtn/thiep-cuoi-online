@@ -160,9 +160,10 @@ export default function DesignTemplatePage() {
     reconcileSelection(new Set(Object.keys(nodes)));
   }, [nodes, reconcileSelection]);
 
-  // Left tools state
-  const [activeLeftTab, setActiveLeftTab] = useState<EditorToolTab>("image");
+  // Left tools state (mở sẵn bảng Thông tin nhanh trên desktop để sửa tên/ngày/địa điểm/ảnh/QR chỉ trong 1 nơi)
+  const [activeLeftTab, setActiveLeftTab] = useState<EditorToolTab>("autofill");
   const [isLeftDrawerOpen, setIsLeftDrawerOpen] = useState(false);
+  const hasAutoOpenedDrawerRef = useRef(false);
 
   // Zoom controls
   const [zoomLevel, setZoomLevel] = useState(0.85);
@@ -227,6 +228,12 @@ export default function DesignTemplatePage() {
   useEffect(() => {
     setIsClientMounted(true);
     if (typeof window !== "undefined") {
+      if (!hasAutoOpenedDrawerRef.current) {
+        hasAutoOpenedDrawerRef.current = true;
+        if (typeof window.innerWidth === "number" && window.innerWidth >= 1024) {
+          setIsLeftDrawerOpen(true);
+        }
+      }
       try {
         const stored = localStorage.getItem("zenlove_auth_user");
         if (stored) {

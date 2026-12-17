@@ -221,6 +221,24 @@ function mapDbToCard(row: any): WeddingCard {
   };
 }
 
+function isMissingRpcError(status: number, bodyText: string, rpcName: string): boolean {
+  return (
+    status === 404 &&
+    (bodyText.includes("PGRST202") ||
+      bodyText.includes(rpcName) ||
+      bodyText.includes("Could not find the function"))
+  );
+}
+
+function isMissingColumnError(status: number, bodyText: string, columnName: string): boolean {
+  return (
+    (status === 400 || status === 404) &&
+    (bodyText.includes("42703") ||
+      bodyText.includes("PGRST204") ||
+      bodyText.includes(columnName))
+  );
+}
+
 /**
  * Lấy tất cả thiệp từ Supabase (hỗ trợ lọc theo userId)
  */
@@ -235,10 +253,20 @@ export async function getCardsFromDb(userId?: string, token?: string, options: D
     const query = userId
       ? `${SUPABASE_URL}/rest/v1/cards?user_id=eq.${encodeURIComponent(userId)}&select=*,rsvps(*),wishes(*)&order=updatedAt.desc`
       : `${SUPABASE_URL}/rest/v1/cards?select=*,rsvps(*),wishes(*)&order=updatedAt.desc`;
-    const res = await fetchWithTimeout(query, {
+    let res = await fetchWithTimeout(query, {
       headers: getDbHeaders(token),
       cache: "no-store",
     });
+    if (!res.ok && userId) {
+      const errText = await res.text().catch(() => "");
+      if (isMissingColumnError(res.status, errText, "user_id")) {
+        const fallbackQuery = `${SUPABASE_URL}/rest/v1/cards?groom->>userId=eq.${encodeURIComponent(userId)}&select=*,rsvps(*),wishes(*)&order=updatedAt.desc`;
+        res = await fetchWithTimeout(fallbackQuery, {
+          headers: getDbHeaders(token),
+          cache: "no-store",
+        });
+      }
+    }
     if (!res.ok) {
       throw new DatabaseUnavailableError("Không thể tải danh sách thiệp từ cơ sở dữ liệu");
     }
@@ -418,6 +446,90 @@ export async function upsertCardToDb(
   }
 }
 
+const PROTECTED_CONTENT_KEYS = new Set([
+  "id",
+  "user_id",
+  "views",
+  "created_at",
+  "isVip",
+  "plan",
+  "vipUnlockedAt",
+  "showWatermark",
+  "rsvps",
+  "wishes",
+]);
+
+const PROTECTED_GROOM_KEYS = ["userId", "isVip", "plan", "vipUnlockedAt", "showWatermark"] as const;
+
+async function saveCardContentViaRestPatch(
+  id: string,
+  content: Record<string, unknown>
+): Promise<WeddingCard | null> {
+  const encodedId = encodeURIComponent(id);
+  const currentRes = await fetchWithTimeout(
+    `${SUPABASE_URL}/rest/v1/cards?id=eq.${encodedId}&select=*,rsvps(*),wishes(*)&limit=1`,
+    { headers: getDbHeaders(), cache: "no-store" }
+  );
+  if (!currentRes.ok) return null;
+  const currentRows = await currentRes.json().catch(() => []);
+  if (!Array.isArray(currentRows) || currentRows.length !== 1 || currentRows[0]?.id !== id) {
+    return null;
+  }
+
+  const currentRow = currentRows[0];
+  const safePatch: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(content || {})) {
+    if (!PROTECTED_CONTENT_KEYS.has(key) && value !== undefined) {
+      safePatch[key] = value;
+    }
+  }
+
+  if ("groom" in safePatch || currentRow.groom) {
+    const existingGroom =
+      currentRow.groom && typeof currentRow.groom === "object" && !Array.isArray(currentRow.groom)
+        ? (currentRow.groom as Record<string, unknown>)
+        : {};
+    const incomingGroom =
+      safePatch.groom && typeof safePatch.groom === "object" && !Array.isArray(safePatch.groom)
+        ? (safePatch.groom as Record<string, unknown>)
+        : {};
+    const mergedGroom: Record<string, unknown> = { ...existingGroom, ...incomingGroom };
+    for (const protectedKey of PROTECTED_GROOM_KEYS) {
+      if (Object.prototype.hasOwnProperty.call(existingGroom, protectedKey)) {
+        mergedGroom[protectedKey] = existingGroom[protectedKey];
+      } else {
+        delete mergedGroom[protectedKey];
+      }
+    }
+    safePatch.groom = mergedGroom;
+  }
+
+  safePatch.updatedAt = new Date().toISOString();
+
+  const patchRes = await fetchWithTimeout(`${SUPABASE_URL}/rest/v1/cards?id=eq.${encodedId}`, {
+    method: "PATCH",
+    headers: { ...getDbHeaders(), Prefer: "return=representation" },
+    body: JSON.stringify(safePatch),
+  });
+
+  if (!patchRes.ok) {
+    const patchErr = await patchRes.text().catch(() => "");
+    console.error("saveCardContentViaRestPatch HTTP:", patchRes.status, patchErr);
+    return null;
+  }
+
+  const patchedRows = await patchRes.json().catch(() => []);
+  if (!Array.isArray(patchedRows) || patchedRows.length !== 1 || patchedRows[0]?.id !== id) {
+    return null;
+  }
+
+  return mapDbToCard({
+    ...patchedRows[0],
+    rsvps: Array.isArray(currentRow.rsvps) ? currentRow.rsvps : [],
+    wishes: Array.isArray(currentRow.wishes) ? currentRow.wishes : [],
+  });
+}
+
 /** Routes authorize the caller; the database atomically preserves owner, views and billing. */
 export async function saveCardContentToDb(id: string, content: Record<string, unknown>): Promise<WeddingCard | null> {
   if (!isDbConfigured) return null;
@@ -425,7 +537,13 @@ export async function saveCardContentToDb(id: string, content: Record<string, un
     const response = await fetchWithTimeout(`${SUPABASE_URL}/rest/v1/rpc/save_card_content`, {
       method: "POST", headers: getDbHeaders(), body: JSON.stringify({ card_key: id, content }),
     });
-    if (!response.ok) return null;
+    if (!response.ok) {
+      const errText = await response.text().catch(() => "");
+      if (isMissingRpcError(response.status, errText, "save_card_content")) {
+        return await saveCardContentViaRestPatch(id, content);
+      }
+      return null;
+    }
     const result = await response.json();
     const row = Array.isArray(result) && result.length === 1 ? result[0] : result;
     if (!row || row.id !== id) return null;
@@ -472,7 +590,29 @@ export async function incrementCardViewsInDb(idOrSlug: string): Promise<boolean>
       headers: getDbHeaders(),
       body: JSON.stringify({ card_key: idOrSlug }),
     });
-    if (!res.ok) return false;
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      if (!isMissingRpcError(res.status, errText, "increment_card_views")) return false;
+
+      const encoded = encodeURIComponent(idOrSlug);
+      const readRes = await fetchWithTimeout(
+        `${SUPABASE_URL}/rest/v1/cards?or=(id.eq.${encoded},slug.eq.${encoded})&select=id,views&limit=1`,
+        { headers: getDbHeaders(), cache: "no-store" }
+      );
+      if (!readRes.ok) return false;
+      const rows = await readRes.json().catch(() => []);
+      if (!Array.isArray(rows) || rows.length !== 1 || !rows[0]?.id) return false;
+      const nextViews = (Number(rows[0].views) || 0) + 1;
+      const patchRes = await fetchWithTimeout(
+        `${SUPABASE_URL}/rest/v1/cards?id=eq.${encodeURIComponent(rows[0].id)}`,
+        {
+          method: "PATCH",
+          headers: { ...getDbHeaders(), Prefer: "return=representation" },
+          body: JSON.stringify({ views: nextViews }),
+        }
+      );
+      return patchRes.ok;
+    }
     const updatedCount = await res.json().catch(() => 0);
     return Number(updatedCount) > 0;
   } catch (err) {
@@ -927,10 +1067,48 @@ export async function setCardVipInDb(
       headers: getDbHeaders(),
       body: JSON.stringify({ card_key: idOrSlug, enabled }),
     });
-    if (!res.ok) return { success: false };
+    let row: any;
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      if (!isMissingRpcError(res.status, errText, "set_card_vip")) {
+        return { success: false };
+      }
+      const encoded = encodeURIComponent(idOrSlug);
+      const readRes = await fetchWithTimeout(
+        `${SUPABASE_URL}/rest/v1/cards?or=(id.eq.${encoded},slug.eq.${encoded})&select=*,rsvps(*),wishes(*)`,
+        { headers: getDbHeaders(), cache: "no-store" }
+      );
+      if (!readRes.ok) return { success: false };
+      const rows = await readRes.json().catch(() => []);
+      if (!Array.isArray(rows) || rows.length === 0) return { success: false };
+      const target = rows.find((r) => r.id === idOrSlug) || rows.find((r) => r.slug === idOrSlug);
+      if (!target?.id) return { success: false };
 
-    const result = await res.json();
-    const row = Array.isArray(result) && result.length === 1 ? result[0] : result;
+      const existingGroom = target.groom && typeof target.groom === "object" ? target.groom : {};
+      const nextGroom = {
+        ...existingGroom,
+        isVip: enabled,
+        plan: enabled ? "vip" : "free",
+        showWatermark: !enabled,
+        vipUnlockedAt: enabled ? existingGroom.vipUnlockedAt || new Date().toISOString() : null,
+      };
+      const patchRes = await fetchWithTimeout(
+        `${SUPABASE_URL}/rest/v1/cards?id=eq.${encodeURIComponent(target.id)}`,
+        {
+          method: "PATCH",
+          headers: { ...getDbHeaders(), Prefer: "return=representation" },
+          body: JSON.stringify({ groom: nextGroom, updatedAt: new Date().toISOString() }),
+        }
+      );
+      if (!patchRes.ok) return { success: false };
+      const patched = await patchRes.json().catch(() => []);
+      if (!Array.isArray(patched) || patched.length !== 1) return { success: false };
+      row = { ...patched[0], rsvps: target.rsvps || [], wishes: target.wishes || [] };
+    } else {
+      const result = await res.json();
+      row = Array.isArray(result) && result.length === 1 ? result[0] : result;
+    }
+
     if (!row || (row.id !== idOrSlug && row.slug !== idOrSlug) ||
         row.groom?.isVip !== enabled || row.groom?.plan !== (enabled ? "vip" : "free") ||
         row.groom?.showWatermark !== !enabled) {

@@ -6,6 +6,13 @@ Phát triển editor hiện có thành phần mềm thiết kế thiệp đồng
 
 Đọc `AGENTS.md`, `docs/ENGINEERING_STANDARDS.md`, `design-system/zenlove/MASTER.md` và `design-system/zenlove/pages/studio.md` trước mỗi đợt. Kiểm tra git status/diff; không ghi đè thay đổi mới của người dùng. Không chạy hai script untracked `scripts/xóa_update_ui_show.mjs` và `scripts/xóa_update_ui_templates.mjs`.
 
+## Đợt 16/12/2026 (Lượt 2) — Tạo & sửa nhanh thiệp cưới đồng bộ
+
+- Cải tiến `applyAutoFillToNodes` và `syncCardDataToCanvasNodes`: hỗ trợ mọi template (không phụ thuộc tên Hồng Phong), hỗ trợ sửa lặp lại nhiều lần (tên, ngày, giờ, âm lịch, nhà hàng, địa chỉ, QR cô dâu/chú rể), bảo toàn timeline nhiều mốc giờ và sửa lỗi regex `\bvà\b` trên từ tiếng Việt (`"Vào lúc..."`).
+- Nâng cấp `QuickCreateWizardModal` dùng `Dialog`, tải ảnh WebP trực tiếp, áp dụng đồng bộ thông tin vào `nodes` (`applyWizardInputsToClonedCard`) và chọn **Xuất bản ngay** hoặc **Mở Studio sửa tiếp**.
+- Mở mặc định tab `"autofill"` trên desktop Studio, thêm thay nhanh từng khung ảnh (`getRealWeddingPhotoSlots`) kèm nút lưu sticky và thu gọn trường gia đình; đồng bộ lại `EditorAutoFillModal` & `EditorWeddingSettingsModal` với `useEffect` + `Dialog` + bảo toàn `album: []`.
+- Kiểm chứng: `npm run check` (**70 files / 629 tests đạt**), `npm run build` (**228/228 trang**), `PLAYWRIGHT_CHANNEL=msedge npm run test:ui` (**33 passed / 1 skipped**).
+
 ## Đợt 16/12/2026 — Gesture coalescing, Metadata History, Layers & Renderer Parity
 
 - Đã thêm `editorCardMeta.ts` và hợp nhất `EditorDocumentSnapshot = { nodes, meta }` vào `useEditorHistory` (kèm `commit()` / `getValue()`), giúp undo/redo bao phủ cả thay đổi nhạc nền, album, hiệu ứng, cài đặt thiệp và bật/tắt/style khối cố định.

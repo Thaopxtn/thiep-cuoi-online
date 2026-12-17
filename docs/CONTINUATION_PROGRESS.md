@@ -1,5 +1,25 @@
 # Tiến độ hoàn thiện ZenLove
 
+## 16/12/2026 (Lượt 2) — Đơn giản hóa, đồng bộ và tăng tốc luồng tạo & sửa nhanh thiệp cưới
+
+- **Sửa thông tin & điền nhanh toàn bộ 207+ mẫu (`src/lib/templateValidation.ts`, `src/lib/textSyncService.ts`):**
+  - Mở rộng `applyAutoFillToNodes` dùng `extractWeddingDetailsFromTemplate` làm baseline thay vì chỉ khớp tên/địa chỉ cố định của mẫu Hồng Phong; escape toàn bộ regex và dùng ranh giới từ Unicode tiếng Việt.
+  - Hỗ trợ **chỉnh sửa lặp lại (lần 2, lần 3...)**: ghi nhận ngày, giờ, âm lịch, nhà hàng, địa chỉ và tên hiện tại của `card` để thay thế tiếp khi người dùng đổi thông tin nhiều lần; cập nhật đồng bộ cả QR cô dâu (nếu có 2 `GiftQrBox`), tên thiệp và các widget (`CalendarBoxV2`, `CountdownBoxV2`, `MapBox`, `GiftQrBox`, `BankCardBox`, `FamilyInfoBox`, `CeremonyBox`).
+  - Bảo vệ chuỗi timeline nhiều mốc giờ và sửa lỗi `\bvà\b` trong `syncCardDataToCanvasNodes` từng ghi đè nhầm chữ tiếng Việt như `"Vào lúc 17:00"` hay giữ nguyên định dạng hoa/HTML của cặp tên.
+- **Tạo Thiệp Nhanh 4 Bước (`src/components/templates/QuickCreateWizardModal.tsx`):**
+  - Chuyển sang `Dialog` chuẩn (bẫy focus, Escape), thay `alert()` bằng thông báo lỗi inline (`role="alert"`), cho phép bấm nhảy bước trên thanh tiến trình, tải ảnh bìa WebP trực tiếp từ máy.
+  - Áp dụng `applyWizardInputsToClonedCard` (`applyAutoFillToNodes` + metadata) vào `nodes` của thiệp được clone trước khi lưu/xuất bản, đồng thời cho phép chọn **Xuất bản thiệp ngay** hoặc **Mở Studio sửa tiếp**.
+- **Studio Quick-Edit & Đồng bộ Modal (`src/app/design-template/[id]/page.tsx`, `EditorLeftDrawer.tsx`, `EditorAutoFillModal.tsx`, `EditorWeddingSettingsModal.tsx`):**
+  - Mở mặc định tab **`autofill` ("Thông tin thiệp cưới")** khi vào Studio trên desktop (`>= 1024px`) để sửa ngay tên/ngày/địa điểm/ảnh/QR mà không phải đi tìm, giữ gọn trên mobile để không che canvas.
+  - Thêm khối **Thay nhanh ảnh cưới trực tiếp** (`getRealWeddingPhotoSlots`) kèm nén WebP/upload ngay trong tab Thông tin, nút lưu sticky trên đầu, và thu gọn SĐT/bố mẹ 2 bên để giảm thao tác cuộn.
+  - Đồng bộ lại state của `EditorAutoFillModal` và `EditorWeddingSettingsModal` mỗi khi mở hoặc `card` thay đổi qua `useEffect`, bọc trong `Dialog` chung, và bảo toàn `album: []` ở `EditorWeddingSettingsModal` (`resolveModalAlbumPhotos`).
+- **Sửa lỗi thực tế khi lưu/tải thiệp trên Supabase (`src/lib/serverDb.ts`):**
+  - Bổ sung fallback an toàn khi Supabase chưa áp dụng cột `cards.user_id` (`400 / 42703` → tự truy vấn theo `groom->>userId`) hoặc chưa có RPC `save_card_content` / `set_card_vip` / `increment_card_views` (`404 / PGRST202` → đọc bản ghi hiện tại, giữ nguyên `userId`/quyền VIP và cập nhật qua REST `PATCH` với `Prefer: return=representation`).
+- **Kiểm chứng thực chạy:**
+  - `npm run check`: đạt **70/70 test files, 630/630 unit tests** (bổ sung `src/lib/__tests__/quickCreateAndAutoFill.test.tsx` và fallback RPC trong `vipConcurrentPersistence.test.ts`), TypeScript strict và ESLint đạt.
+  - `npm run build`: đạt **228/228 trang**.
+  - `PLAYWRIGHT_CHANNEL=msedge npm run test:ui`: đạt **33 passed, 1 skipped** trên Edge desktop & mobile.
+
 ## 16/12/2026 — Hoàn thiện Guest Photo Wall bền vững, Gesture/Metadata History và đồng bộ Studio–Viewer
 
 - **Guest Photo Wall (`/api/show/[slug]/photos`, `src/lib/serverGuestPhotos.ts`, `src/components/show/InteractiveSections.tsx`):**

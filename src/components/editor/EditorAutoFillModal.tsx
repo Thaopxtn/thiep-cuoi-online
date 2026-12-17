@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   X,
   Wand2,
@@ -18,35 +18,15 @@ import {
   RefreshCw,
   Info,
 } from "lucide-react";
+import Dialog from "@/components/ui/Dialog";
 import { WeddingCard } from "@/data/initialCards";
 import { AutoFillFormData, applyAutoFillToNodes } from "@/lib/templateValidation";
 import { compressImageToWebP } from "@/lib/imageCompression";
-import {  addUploadedImageToLibrary, addUploadedImagesToLibrary , uploadFileToServer } from "@/lib/mediaLibraryService";
+import { addUploadedImageToLibrary, addUploadedImagesToLibrary, uploadFileToServer } from "@/lib/mediaLibraryService";
 import { POPULAR_BANKS } from "@/lib/vietQrBankCodes";
 
-interface EditorAutoFillModalProps {
-  isOpen: boolean;
-  onClose: () => void;
-  card: WeddingCard | null;
-  nodes: Record<string, any>;
-  onApply: (
-    updatedNodes: Record<string, any>,
-    updatedCard: Partial<WeddingCard>,
-    stats: { textCount: number; photoCount: number; widgetCount: number }
-  ) => void;
-}
-
-export default function EditorAutoFillModal({
-  isOpen,
-  onClose,
-  card,
-  nodes,
-  onApply,
-}: EditorAutoFillModalProps) {
-  const [activeTab, setActiveTab] = useState<"couple" | "datetime" | "photos" | "bank">("couple");
-
-  // Form states initialized from card
-  const [formData, setFormData] = useState<AutoFillFormData>({
+function buildAutoFillFormDataFromCard(card: WeddingCard | null): AutoFillFormData {
+  return {
     groomName: card?.groom?.name || "",
     groomPhone: card?.groom?.phone || "",
     groomFather: "",
@@ -75,8 +55,35 @@ export default function EditorAutoFillModal({
     groomPhoto: "",
     bridePhoto: "",
     additionalPhotos: [],
-    albumPhotos: card?.album || [],
-  });
+    albumPhotos: Array.isArray(card?.album) ? card.album : [],
+  };
+}
+
+interface EditorAutoFillModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  card: WeddingCard | null;
+  nodes: Record<string, any>;
+  onApply: (
+    updatedNodes: Record<string, any>,
+    updatedCard: Partial<WeddingCard>,
+    stats: { textCount: number; photoCount: number; widgetCount: number }
+  ) => void;
+}
+
+export default function EditorAutoFillModal({
+  isOpen,
+  onClose,
+  card,
+  nodes,
+  onApply,
+}: EditorAutoFillModalProps) {
+  const [activeTab, setActiveTab] = useState<"couple" | "datetime" | "photos" | "bank">("couple");
+
+  // Form states synchronized from card whenever modal opens or card updates
+  const [formData, setFormData] = useState<AutoFillFormData>(() =>
+    buildAutoFillFormDataFromCard(card)
+  );
 
   const [isUploadingPhoto, setIsUploadingPhoto] = useState<string | null>(null);
   const [isApplying, setIsApplying] = useState(false);
@@ -86,6 +93,11 @@ export default function EditorAutoFillModal({
   const groomInputRef = useRef<HTMLInputElement>(null);
   const brideInputRef = useRef<HTMLInputElement>(null);
   const albumInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setFormData(buildAutoFillFormDataFromCard(card));
+  }, [isOpen, card]);
 
   if (!isOpen) return null;
 
@@ -230,7 +242,7 @@ export default function EditorAutoFillModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[99999] flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
+    <Dialog isOpen={isOpen} onClose={onClose} labelledBy="editor-autofill-modal-title">
       <div className="bg-white rounded-3xl shadow-2xl max-w-3xl w-full max-h-[92vh] flex flex-col overflow-hidden border border-gray-100 animate-scale-up">
         {/* Header */}
         <div className="p-5 bg-gradient-to-r from-rose-50 via-white to-amber-50/40 border-b border-gray-100 flex items-center justify-between shrink-0">
@@ -240,7 +252,7 @@ export default function EditorAutoFillModal({
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="text-base font-bold text-gray-900">
+                <h3 id="editor-autofill-modal-title" className="text-base font-bold text-gray-900">
                   Biểu mẫu Tự động điền thông tin thiệp
                 </h3>
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-[#e54153]">
@@ -266,6 +278,7 @@ export default function EditorAutoFillModal({
             <button
               type="button"
               onClick={onClose}
+              aria-label="Đóng biểu mẫu tự động điền"
               className="p-2 rounded-full text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-all cursor-pointer"
             >
               <X className="w-5 h-5" />
@@ -846,6 +859,6 @@ export default function EditorAutoFillModal({
           </div>
         </div>
       </div>
-    </div>
+    </Dialog>
   );
 }

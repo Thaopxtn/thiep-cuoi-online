@@ -68,4 +68,51 @@ describe("VIP and editor writes share the current database row", () => {
     expect((await upgrade).success).toBe(true);
     expect(read().groom).toMatchObject({ name: "New groom", isVip: true });
   });
+
+  it("falls back safely via REST PATCH when save_card_content/set_card_vip/increment_card_views RPCs are absent (PGRST202)", async () => {
+    let row: any = { ...clone(original), views: 3, groom: { ...clone(original.groom), isVip: true, plan: "vip", showWatermark: false } };
+    const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
+      const body = init.body ? JSON.parse(String(init.body)) : undefined;
+      if (url.includes("/rpc/")) {
+        return new Response(JSON.stringify({ code: "PGRST202", message: "Could not find the function in the schema cache" }), { status: 404 });
+      }
+      if (!init.method || init.method === "GET") {
+        if (url.includes("user_id=eq.")) {
+          return new Response(JSON.stringify({ code: "42703", message: "column cards.user_id does not exist" }), { status: 400 });
+        }
+        return Response.json([clone(row)]);
+      }
+      if (init.method === "PATCH") {
+        expect(body.user_id).toBeUndefined();
+        row = { ...row, ...body };
+        return Response.json([clone(row)]);
+      }
+      return Response.json([]);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const db = await import("../serverDb");
+
+    const listed = await db.getCardsFromDb("owner", undefined, { strict: true });
+    expect(listed).toHaveLength(1);
+    expect(listed[0].id).toBe(original.id);
+
+    const saved = await db.upsertCardToDb({
+      ...clone(original),
+      userId: "attacker",
+      isVip: false,
+      plan: "free",
+      showWatermark: true,
+      name: "Updated via REST fallback",
+      groom: { userId: "attacker", name: "Updated Groom", isVip: false, plan: "free", showWatermark: true } as any,
+    } as any);
+    expect(saved).toMatchObject({ name: "Updated via REST fallback", userId: "owner", isVip: true, plan: "vip", showWatermark: false });
+    expect(saved?.groom?.name).toBe("Updated Groom");
+
+    expect(await db.incrementCardViewsInDb(original.id)).toBe(true);
+    expect(row.views).toBe(4);
+
+    const vipRes = await db.setCardVipInDb(original.id, false);
+    expect(vipRes.success).toBe(true);
+    expect(vipRes.card?.isVip).toBe(false);
+  });
 });

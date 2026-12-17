@@ -204,16 +204,41 @@ export function syncCardDataToCanvasNodes(
   if (groom && bride) {
     Object.entries(syncedNodes).forEach(([id, node]: [string, any]) => {
       if (node.type?.resolvedName === "TextBox" && typeof node.props?.text === "string") {
-        const text = node.props.text.replace(/<[^>]*>/g, "").trim();
-        if ((text.includes("&") || text.includes("và")) && text.length < 50 && !text.includes("Save")) {
-          const connector = text.includes("&") ? "&" : "và";
-          const newText = `${groom} ${connector} ${bride}`;
+        const rawText = node.props.text;
+        const text = rawText.replace(/<[^>]*>/g, "").replace(/&amp;/gi, "&").replace(/\s+/g, " ").trim();
+        const lower = text.toLowerCase();
+        const hasConnectorAnd = text.includes("&");
+        const hasConnectorVa = /(?:^|\s)và(?=\s|$)/i.test(text);
+        const isMetaOrNonCouple =
+          lower.includes("ông") ||
+          lower.includes("bà") ||
+          lower.includes("vào lúc") ||
+          /\d/.test(text) ||
+          text.includes("Save") ||
+          text.includes("•");
+        if (
+          (hasConnectorAnd || hasConnectorVa) &&
+          text.length < 55 &&
+          !isMetaOrNonCouple
+        ) {
+          const connector = hasConnectorAnd ? "&" : "và";
+          const isAllUpper = text === text.toUpperCase() && text !== text.toLowerCase();
+          const newText = isAllUpper
+            ? `${groom.toUpperCase()} ${connector} ${bride.toUpperCase()}`
+            : `${groom} ${connector} ${bride}`;
+          // Giữ nguyên định dạng HTML/chữ hoa nếu nội dung đã khớp cặp tên hiện tại
+          if (text.toLowerCase() === newText.toLowerCase()) {
+            return;
+          }
           if (text !== newText) {
+            const finalValue = rawText.includes("<")
+              ? rawText.replace(text, newText)
+              : newText;
             syncedNodes[id] = {
               ...node,
               props: {
                 ...node.props,
-                text: newText,
+                text: finalValue,
               },
             };
             hasChanges = true;
