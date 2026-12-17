@@ -140,13 +140,25 @@ const LIBRARY_TITLES: Record<EditorToolTab, string> = {
 /** The mobile library is modal; desktop tools stay beside the artboard. */
 function EditorLibrarySurface({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
   const [isCompact, setIsCompact] = useState(false);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     const media = window.matchMedia("(max-width: 767px)");
-    const syncViewport = () => setIsCompact(media.matches);
-    syncViewport();
-    media.addEventListener("change", syncViewport);
-    return () => media.removeEventListener("change", syncViewport);
+    setIsCompact(media.matches);
+    const handleViewportChange = (event: MediaQueryListEvent) => {
+      if (event.matches) {
+        // Collapsing an inline desktop drawer on resize keeps mobile canvas/nav usable instead of trapping focus.
+        onCloseRef.current();
+        return;
+      }
+      setIsCompact(false);
+    };
+    media.addEventListener("change", handleViewportChange);
+    return () => media.removeEventListener("change", handleViewportChange);
   }, []);
 
   if (!isCompact) return <>{children}</>;
